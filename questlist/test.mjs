@@ -1,0 +1,174 @@
+// Runs the bundled plugin against a stand-in for the loader. `node questlist/test.mjs`, after the plugins are bundled.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import { runInNewContext } from "node:vm";
+
+const code = await readFile(new URL("../dist/plugins/questList.js", import.meta.url), "utf8");
+const HOUR = 3_600_000;
+const at = offset => new Date(Date.now() + offset).toISOString();
+const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+
+export function quest(id, title, status, { ends = 48 * HOUR, reward = { orb_quantity: 1700, premium_orb_quantity: 2000 }, value = 0 } = {}) {
+    return {
+        id,
+        config: {
+            expires_at: at(ends),
+            application: { name: title },
+            assets: { game_tile_dark: "tile.png" },
+            messages: { quest_name: `${title} Quest`, game_title: title, game_publisher: "Made Up Games" },
+            task_config_v2: { tasks: { PLAY_ON_DESKTOP: { type: "PLAY_ON_DESKTOP", target: 900 } } },
+            rewards_config: { rewards_expire_at: at(ends + 240 * HOUR), rewards: [reward] },
+        },
+        user_status: status && { quest_id: id, progress: { PLAY_ON_DESKTOP: { value, event_name: "PLAY_ON_DESKTOP" } }, ...status },
+    };
+}
+
+export const QUESTS = [
+    quest("1", "Expired Game", null, { ends: -HOUR }),
+    quest("2", "Claimed Game", { enrolled_at: at(-9 * HOUR), completed_at: at(-8 * HOUR), claimed_at: at(-7 * HOUR) }),
+    quest("3", "New Later", null, { ends: 72 * HOUR }),
+    quest("4", "Pokémon Sooner", null, { ends: 24 * HOUR }),
+    quest("5", "Running Game", { enrolled_at: at(-HOUR) }, { value: 450 }),
+    quest("6", "Finished Game", { enrolled_at: at(-HOUR), completed_at: at(0) }, { reward: { messages: { name: "Avatar Decoration" } } }),
+    quest("7", "Ignored Game", null),
+];
+
+export function start({ quests = QUESTS, get, questify, native = true } = {}) {
+    const app = { modal: undefined, button: undefined, calls: [], opened: [], toasts: [], timers: new Set() };
+    const Settings = { plugins: { Questify: questify } };
+    const equicord = {
+        OptionType: { BOOLEAN: "boolean" },
+        definePlugin: plugin => app.plugin = plugin,
+        definePluginSettings: def => ({ def, store: Object.fromEntries(Object.entries(def).map(([key, option]) => [key, option.default])) }),
+        Settings,
+        SettingsStore: { addPrefixChangeListener() { }, removePrefixChangeListener() { } },
+        RestAPI: {
+            get: get ?? (async () => ({ body: { quests: structuredClone(quests) } })),
+            post: async request => (app.calls.push(request), { body: { quest_id: "4", enrolled_at: at(0) } }),
+        },
+        stores: { me: () => ({ premium_type: 0 }) },
+        log: { info() { }, warn() { }, error() { } },
+        native: { openExternal: url => app.opened.push(url), showToast: text => app.toasts.push(text) },
+        ui: {
+            serverList: {
+                add: (_, meta) => (app.button = meta, () => app.button = undefined),
+                update: (_, meta) => Object.assign(app.button, meta),
+                remove() { }, list() { }, openMenu: (_, items) => app.menu = items(),
+            },
+            modals: {
+                open(options) {
+                    app.modal = { ...options };
+                    return { native, update: next => Object.assign(app.modal, next), close: () => (options.onClose(), app.modal = undefined) };
+                },
+                alert: (title, body) => app.alert = body,
+                confirm() { },
+            },
+        },
+    };
+    const deep = new Proxy(() => deep, { get: (_, key) => key === "then" || typeof key === "symbol" ? undefined : deep });
+    runInNewContext(code, {
+        equicord: new Proxy(equicord, { get: (target, key) => target[key] ?? deep }),
+        fetch: async url => ({ ok: url.includes("/assets/quests/") }),
+        setTimeout: (...args) => (args[0] = setTimeout(...args), app.timers.add(args[0]), args[0]),
+        setInterval: (...args) => (args[0] = setInterval(...args), app.timers.add(args[0]), args[0]),
+        clearTimeout, clearInterval, console,
+    });
+    app.stop = () => (app.plugin.stop(), app.timers.forEach(clearInterval));
+    app.plugin.start();
+    return app;
+}
+
+const nodes = node => [node, ...(node.children ?? []).flatMap(nodes)];
+const all = (app, type) => nodes(app.modal.body).filter(node => node.type === type);
+const list = app => all(app, "scroll")[0].children;
+const titles = app => list(app).map(row => nodes(row).find(node => node.type === "text")?.text);
+const texts = app => all(app, "text").map(node => node.text);
+
+test("rows go from claimable to expired, the sooner deadline first", async () => {
+    const app = start({ questify: { enabled: true, ignoredQuestIDs: { questIDs: ["7"] } } });
+    await settle();
+    app.button.onClick();
+    await settle();
+    assert.deepEqual(titles(app), ["Finished Game", "Running Game", "Pokémon Sooner", "New Later", "Claimed Game", "Ignored Game", "Expired Game"]);
+    assert.equal(app.button.badge, 4);
+    assert.equal(app.button.selected, true);
+    assert(texts(app).includes("Play · 15 min · 50% · ends in 2 days"));
+    assert(texts(app).includes("1,700 Orbs"));
+    assert(texts(app).includes("Avatar Decoration"));
+    assert.equal(all(app, "image")[0].src, "https://cdn.discordapp.com/assets/quests/6/tile.png");
+    app.stop();
+});
+
+test("the search ignores accents and also finds hidden claimed quests", async () => {
+    const app = start();
+    app.button.onClick();
+    await settle();
+    app.modal.onAction("search", "POKEMON made");
+    assert.deepEqual(titles(app), ["Pokémon Sooner"]);
+    app.modal.onAction("claimed");
+    app.modal.onAction("search", "claimed");
+    assert.deepEqual(titles(app), ["Claimed Game"]);
+    app.modal.onAction("search", "");
+    assert(!titles(app).includes("Claimed Game"));
+    app.modal.onAction("search", "zzz");
+    assert(texts(app).includes("No quest found"));
+    app.stop();
+});
+
+test("accepting a quest asks Discord once and moves it to in progress", async () => {
+    const app = start();
+    app.button.onClick();
+    await settle();
+    app.modal.onAction("accept:4");
+    app.modal.onAction("accept:4");
+    await settle();
+    assert.equal(app.calls.length, 1);
+    assert.equal(app.calls[0].url, "/quests/4/enroll");
+    assert(all(app, "button").some(button => button.id === "action-4" && button.label === "Continue"));
+    app.stop();
+});
+
+test("progress from the gateway fills the bar without another request", async () => {
+    const app = start();
+    app.button.onClick();
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    const fill = () => nodes(app.modal.body).find(node => node.height === 4 && node.flexGrow !== undefined).flexGrow;
+    assert.equal(fill(), 50);
+    app.plugin.gateway.QUESTS_USER_STATUS_UPDATE({ user_status: { quest_id: "5", progress: { PLAY_ON_DESKTOP: { value: 675 } } } });
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    assert.equal(fill(), 75);
+    app.stop();
+});
+
+test("a failed load offers another try and the next one recovers", async () => {
+    let fail = true;
+    const app = start({ get: async () => { if (fail) throw new Error("made-up failure"); return { body: { quests: QUESTS } }; } });
+    app.button.onClick();
+    await settle();
+    assert(texts(app).includes("made-up failure"));
+    fail = false;
+    app.modal.onAction("refresh");
+    await settle();
+    assert.equal(titles(app).length, 7);
+    app.stop();
+});
+
+test("a row opens its quest on Discord's Quests page and closes the list", async () => {
+    const app = start();
+    app.button.onClick();
+    await settle();
+    app.modal.onAction("open:6");
+    assert.deepEqual(app.opened, ["discord://-/quest-home#6"]);
+    assert.equal(app.modal, undefined);
+    assert.equal(app.button.selected, false);
+    app.stop();
+});
+
+test("without native modals the list is shown as text", async () => {
+    const app = start({ native: false });
+    await settle();
+    app.button.onClick();
+    assert(app.alert.startsWith("Finished Game: "));
+    app.stop();
+});

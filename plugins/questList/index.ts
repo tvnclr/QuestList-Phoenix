@@ -1,0 +1,309 @@
+import { RestAPI } from "@api/RestAPI";
+import { addServerListElement, openServerListElementMenu, updateServerListElement } from "@api/ServerList";
+import { definePluginSettings, SettingsStore } from "@api/Settings";
+import { log } from "@utils/Logger";
+import { openModal, showAlert } from "@utils/modal";
+import { openExternal, showToast } from "@utils/native";
+import definePlugin, { OptionType } from "@utils/types";
+
+import { buildRows, countAvailable, detailOf, Filter, parseQuests, percentOf, Quest, tileUrls, titleOf, UserStatus } from "./quests";
+import { bodyOf, footerOf, REVEAL, View } from "./view";
+
+const BUTTON = "questlist-button";
+const FRAME = 33;
+const POLL = 30 * 60_000;
+const RETRIES = [10_000, 30_000, 60_000, 5 * 60_000];
+/** What Discord's own Quests page sends as the place a quest was accepted from. */
+const QUESTS_PAGE = 11;
+
+const settings = definePluginSettings({
+    useQuestifyColors: {
+        type: OptionType.BOOLEAN,
+        description: "Use the colors, the order and the ignored quests set in Questify while it is enabled.",
+        default: true,
+        onChange: () => refreshView(),
+    },
+    showClaimed: {
+        type: OptionType.BOOLEAN,
+        description: "Show quests whose reward you already claimed.",
+        default: true,
+        onChange: () => refreshView(),
+    },
+    showExpired: {
+        type: OptionType.BOOLEAN,
+        description: "Show expired quests you never completed.",
+        default: true,
+        onChange: () => refreshView(),
+    },
+});
+
+let quests: Quest[] | undefined;
+let error: string | undefined;
+let loading: Promise<void> | undefined;
+let modal: Equicord.CustomModalHandle | undefined;
+let removeButton: (() => void) | undefined;
+let search = "";
+let shownAt = 0;
+let animation: number | undefined;
+let retry: number | undefined;
+let attempt = 0;
+let timers: number[] = [];
+const accepting = new Set<string>();
+const bars = new Map<string, number>();
+/** Which of a quest's image addresses Discord serves, null while that is looked up or when none answered. */
+let tileAddress: number | null | undefined;
+
+function filter(): Filter {
+    const { showClaimed, showExpired, useQuestifyColors } = settings.store;
+    return { search, claimed: showClaimed, expired: showExpired, questify: useQuestifyColors };
+}
+
+function tileOf(quest: Quest): string | undefined {
+    const urls = tileUrls(quest);
+    if (tileAddress === undefined && urls.length) {
+        tileAddress = null;
+        void findTileAddress(urls);
+    }
+    return typeof tileAddress === "number" ? urls[Math.min(tileAddress, urls.length - 1)] : undefined;
+}
+
+async function findTileAddress(urls: string[]) {
+    for (const [index, url] of urls.entries()) {
+        const found = await fetch(url, { method: "HEAD" }).then(response => response.ok, () => false);
+        if (!found) continue;
+        tileAddress = index;
+        draw();
+        return;
+    }
+}
+
+function view(): View {
+    return { quests, error, filter: filter(), refreshing: !!loading, accepting, age: Date.now() - shownAt, bars, tileOf };
+}
+
+function draw() {
+    if (!modal) return;
+    const now = view();
+    modal.update({ body: bodyOf(now), footer: footerOf(now) });
+}
+
+/** Moves every bar closer to its quest's progress. True while one is still on its way. */
+function moveBars(): boolean {
+    let moving = false;
+    for (const row of buildRows(quests ?? [], filter())) {
+        if (row.stage !== "progress") continue;
+        const target = percentOf(row);
+        const left = target - (bars.get(row.quest.id) ?? 0);
+        const settled = Math.abs(left) < 0.4;
+        bars.set(row.quest.id, settled ? target : target - left * 0.82);
+        moving ||= !settled;
+    }
+    return moving;
+}
+
+function animate() {
+    if (animation !== undefined || !modal) return;
+    animation = setInterval(() => {
+        const moving = moveBars();
+        draw();
+        if (moving || !quests && !error || Date.now() - shownAt < REVEAL) return;
+        clearInterval(animation);
+        animation = undefined;
+    }, FRAME);
+}
+
+function refreshView() {
+    updateButton();
+    draw();
+    animate();
+}
+
+function updateButton() {
+    if (!removeButton) return;
+    const count = countAvailable(quests ?? [], settings.store.useQuestifyColors);
+    updateServerListElement(BUTTON, {
+        icon: "icons/ListBullets.svg",
+        iconSize: 24,
+        label: "Quest List",
+        tooltip: count ? `Quest List (${count} available)` : "Quest List",
+        selected: !!modal,
+        badge: count > 99 ? "99+" : count,
+    });
+}
+
+function load(): Promise<void> {
+    return loading ??= fetchQuests().finally(() => {
+        loading = undefined;
+        refreshView();
+    });
+}
+
+async function fetchQuests() {
+    try {
+        const first = !quests;
+        const { body } = await RestAPI.get("/quests/@me");
+        quests = parseQuests(body);
+        error = undefined;
+        attempt = 0;
+        tileAddress ??= undefined;
+        if (first) shownAt = Date.now();
+    } catch (err: any) {
+        error = String(err?.message ?? err);
+        log.warn(`Could not load the quests: ${error}`);
+        if (retry !== undefined || !removeButton) return;
+        retry = setTimeout(() => {
+            retry = undefined;
+            void load();
+        }, RETRIES[Math.min(attempt++, RETRIES.length - 1)]);
+    }
+}
+
+function setStatus(id: string, status: UserStatus) {
+    const quest = quests?.find(quest => quest.id === id);
+    if (!quest) return void load();
+    quest.user_status = { ...quest.user_status, ...status };
+    refreshView();
+}
+
+async function accept(id: string) {
+    if (accepting.has(id)) return;
+    accepting.add(id);
+    draw();
+    try {
+        const { body } = await RestAPI.post({
+            url: `/quests/${id}/enroll`,
+            body: { location: QUESTS_PAGE, is_targeted: false, metadata_raw: null },
+        });
+        setStatus(id, { enrolled_at: new Date().toISOString(), ...body?.user_status ?? body });
+        showToast?.("Quest accepted.", "success");
+    } catch (err) {
+        log.warn(`Could not accept quest ${id}: ${err}`);
+        showToast?.("Discord did not accept the quest. Try it on the Quests page.", "danger");
+    } finally {
+        accepting.delete(id);
+        draw();
+    }
+}
+
+function openQuestsPage(id?: string) {
+    modal?.close();
+    openExternal?.(`discord://-/quest-home${id ? `#${id}` : ""}`);
+}
+
+function onAction(action: string, value = "") {
+    const [name, id] = action.split(":");
+    if (name === "search") {
+        search = value;
+        draw();
+    } else if (name === "claimed") {
+        settings.store.showClaimed = !settings.store.showClaimed;
+        refreshView();
+    } else if (name === "refresh") {
+        error = undefined;
+        void load().then(() => {
+            if (error && quests) showToast?.("Could not refresh the quests.", "danger");
+        });
+        animate();
+    } else if (name === "home") openQuestsPage();
+    else if (name === "open") openQuestsPage(id);
+    else if (name === "accept") void accept(id);
+}
+
+function openList() {
+    if (modal) return;
+    search = "";
+    shownAt = Date.now();
+    bars.clear();
+    void load();
+    const now = view();
+    const opened = openModal({
+        title: "Quests",
+        size: "lg",
+        body: bodyOf(now),
+        footer: footerOf(now),
+        onAction,
+        onClose() {
+            modal = undefined;
+            clearInterval(animation);
+            animation = undefined;
+            updateButton();
+        },
+    });
+    if (!opened.native) {
+        const lines = buildRows(quests ?? [], filter()).map(row => `${titleOf(row.quest)}: ${detailOf(row)}`);
+        showAlert("Quests", lines.join("\n") || "No quests loaded yet.");
+        return;
+    }
+    modal = opened;
+    updateButton();
+    animate();
+}
+
+function menu(): Equicord.UiMenuItem[] {
+    const { store } = settings;
+    return [
+        { id: "claimed", label: "Show Claimed", checked: store.showClaimed, action: () => onAction("claimed") },
+        {
+            id: "expired", label: "Show Expired", checked: store.showExpired,
+            action() {
+                store.showExpired = !store.showExpired;
+                refreshView();
+            },
+        },
+        { id: "refresh", label: "Refresh", action: () => void load() },
+        { id: "home", label: "Open Quests Page", action: () => openQuestsPage() },
+    ];
+}
+
+definePlugin({
+    name: "QuestList",
+    description: "Every quest in one searchable list, with its reward, deadline and progress, and a counter in the server list.",
+    authors: [{ name: "tvnclr", id: "0" }],
+    tags: ["Utility", "Organisation"],
+    enabledByDefault: true,
+    settings,
+
+    gateway: {
+        READY() {
+            quests = undefined;
+            void load();
+        },
+        QUESTS_USER_STATUS_UPDATE(data: { user_status?: UserStatus; }) {
+            const status = data?.user_status;
+            if (status?.quest_id) setStatus(status.quest_id, status);
+        },
+    },
+
+    start() {
+        removeButton = addServerListElement(BUTTON, {
+            icon: "icons/ListBullets.svg",
+            iconSize: 24,
+            label: "Quest List",
+            tooltip: "Quest List",
+            onClick: openList,
+            onContextMenu: () => void openServerListElementMenu(BUTTON, menu),
+        });
+        SettingsStore.addPrefixChangeListener("plugins.Questify", refreshView);
+        void load();
+        timers = [
+            setInterval(() => void load(), POLL),
+            // Quests expire and the times in the list move on without an event.
+            setInterval(refreshView, 60_000),
+        ];
+    },
+
+    stop() {
+        SettingsStore.removePrefixChangeListener("plugins.Questify", refreshView);
+        timers.forEach(clearInterval);
+        clearTimeout(retry);
+        retry = undefined;
+        clearInterval(animation);
+        animation = undefined;
+        modal?.close();
+        modal = undefined;
+        removeButton?.();
+        removeButton = undefined;
+        quests = undefined;
+        error = undefined;
+    },
+});
