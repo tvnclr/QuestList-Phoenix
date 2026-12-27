@@ -162,6 +162,9 @@ jobs:
               run: pnpm --dir plugins run bundle
 
             - name: Build
+              env:
+                  # A PC without the Visual C++ runtime could not load the files otherwise.
+                  RUSTFLAGS: -C target-feature=+crt-static
               run: cargo build --release --locked
 
             - name: Check the build
@@ -175,6 +178,12 @@ jobs:
                   for text in "Equicord has been updated" "A new version of Equicord is available"; do
                       if grep -qaF "$text" "$dll"; then
                           echo "::error::Equicord's own update notice is in the build: $text"
+                          exit 1
+                      fi
+                  done
+                  for file in "$dll" target/release/equicord-inject.exe; do
+                      if grep -qaiF "vcruntime140.dll" "$file"; then
+                          echo "::error::$file needs the Visual C++ runtime."
                           exit 1
                       fi
                   done
