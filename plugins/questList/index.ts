@@ -16,13 +16,15 @@ const LOOK = {
     icon: "icons/ListBullets.svg",
     iconSize: 22,
     label: "Quest List",
-    badgeColor: "#5865f2",
-    badgeTextColor: "#ffffff",
     showPill: false,
 };
+const BADGE = { badgeColor: "#5865f2", badgeTextColor: "#ffffff" };
+/** The button turns blue under the mouse, where a blue counter would melt into it. */
+const HOVERED_BADGE = { badgeColor: "#ffffff", badgeTextColor: "#5865f2" };
 const FRAME = 33;
 const POLL = 30 * 60_000;
-const RETRIES = [10_000, 30_000, 60_000, 5 * 60_000];
+/** Discord is not signed in yet when plugins start, so the first ones follow quickly. */
+const RETRIES = [2_000, 3_000, 5_000, 10_000, 30_000, 60_000, 5 * 60_000];
 /** What Discord's own Quests page sends as the place a quest was accepted from. */
 const QUESTS_PAGE = 11;
 
@@ -286,7 +288,10 @@ definePlugin({
     start() {
         removeButton = addServerListElement(BUTTON, {
             ...LOOK,
+            ...BADGE,
             tooltip: "Quest List",
+            onMouseEnter: () => void updateServerListElement(BUTTON, HOVERED_BADGE),
+            onMouseLeave: () => void updateServerListElement(BUTTON, BADGE),
             onClick: openList,
             onContextMenu: () => void openServerListElementMenu(BUTTON, menu),
         });
