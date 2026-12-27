@@ -11,16 +11,6 @@ import { buildRows, countAvailable, detailOf, Filter, parseQuests, percentOf, Qu
 import { bodyOf, footerOf, REVEAL, View } from "./view";
 
 const BUTTON = "questlist-button";
-/** As in QuestList for the older Discord: the counter in the button's blue, no pill beside it. */
-const LOOK = {
-    icon: "icons/ListBullets.svg",
-    iconSize: 22,
-    label: "Quest List",
-    showPill: false,
-};
-const BADGE = { badgeColor: "#5865f2", badgeTextColor: "#ffffff" };
-/** The button turns blue under the mouse, where a blue counter would melt into it. */
-const HOVERED_BADGE = { badgeColor: "#ffffff", badgeTextColor: "#5865f2" };
 const FRAME = 33;
 const POLL = 30 * 60_000;
 /** Discord is not signed in yet when plugins start, so the first ones follow quickly. */
@@ -134,9 +124,8 @@ function updateButton() {
     if (!removeButton) return;
     const count = countAvailable(quests ?? [], settings.store.useQuestifyColors);
     updateServerListElement(BUTTON, {
-        ...LOOK,
         tooltip: count ? `Quest List (${count} available)` : "Quest List",
-        badge: count > 99 ? "99+" : count,
+        questList: count > 99 ? "99+" : count ? String(count) : "",
     });
 }
 
@@ -287,11 +276,11 @@ definePlugin({
 
     start() {
         removeButton = addServerListElement(BUTTON, {
-            ...LOOK,
-            ...BADGE,
+            // Drawn by questlist.rs, with this as its counter.
+            questList: "",
+            label: "Quest List",
             tooltip: "Quest List",
-            onMouseEnter: () => void updateServerListElement(BUTTON, HOVERED_BADGE),
-            onMouseLeave: () => void updateServerListElement(BUTTON, BADGE),
+            showPill: false,
             onClick: openList,
             onContextMenu: () => void openServerListElementMenu(BUTTON, menu),
         });

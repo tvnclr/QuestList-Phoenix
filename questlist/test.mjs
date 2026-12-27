@@ -92,12 +92,7 @@ test("rows go from claimable to expired, the sooner deadline first", async () =>
     app.button.onClick();
     await settle();
     assert.deepEqual(titles(app), ["Finished Game", "Running Game", "Pokémon Sooner", "New Later", "Claimed Game", "Ignored Game", "Expired Game"]);
-    assert.equal(app.button.badge, 4);
-    assert.equal(app.button.badgeColor, "#5865f2");
-    app.button.onMouseEnter();
-    assert.equal(app.button.badgeColor, "#ffffff");
-    app.button.onMouseLeave();
-    assert.equal(app.button.badgeColor, "#5865f2");
+    assert.equal(app.button.questList, "4");
     assert(texts(app).includes("Play · 15 min · 50% · ends in 2 days"));
     assert(texts(app).includes("1,700 Orbs"));
     assert(texts(app).includes("Avatar Decoration"));

@@ -723,7 +723,9 @@ fn wrap(out: *mut [u64; 4], position: Position, app: usize) -> usize {
                 None
             });
 
-        let tile = if entry.meta.get("node").is_some_and(serde_json::Value::is_object) {
+        let tile = if let Some(count) = entry.meta["questList"].as_str() {
+            crate::questlist::tile(&g, arg, &tooltip, count, on_server_list_click)
+        } else if entry.meta.get("node").is_some_and(serde_json::Value::is_object) {
             let node = crate::components::settings::tabs::plugins::render_extension_node(
                 &g,
                 "server_list",

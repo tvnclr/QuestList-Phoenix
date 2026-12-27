@@ -1,5 +1,6 @@
 // What this fork changes in Equicord's updater: the repository its builds come from, how often it
 // looks for one, how it downloads one, and the card that stays in Discord until the user restarts or puts it off.
+// Also the button in the server list, drawn to its own layout.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
@@ -8,6 +9,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use crate::api::rest::Response;
+use crate::components::artwork;
 use crate::components::gpui::{Div, Gpui};
 use crate::patches::relaunch;
 use crate::plugin_api::notifications::{self, card};
@@ -42,6 +44,13 @@ const SMALL: u8 = 1;
 
 const LATER_ID: &str = "questlist-later";
 const ACCEPT_ID: &str = "questlist-accept";
+
+const TILE: f32 = 40.0;
+const LIST_ART: &str = "equicord/questlist/list.svg";
+const TILE_GROUP: &str = "questlist-tile";
+const TILE_COLOR: [f32; 4] = [0.0, 0.0, 1.0, 0.11];
+const LIST_COLOR: [f32; 4] = [0.667, 0.714, 0.918, 1.0];
+const BLURPLE: [f32; 4] = [0.653, 0.856, 0.647, 1.0];
 
 #[derive(Clone, Copy)]
 enum Offer {
@@ -293,6 +302,49 @@ pub fn overlay() -> Option<[u64; 4]> {
     g.deferred(g.child(corner, frame))
 }
 
+/// The button of the quest list. `count` is empty when nothing is open.
+pub fn tile(g: &Gpui, arg: &'static str, tooltip: &str, count: &str, click: fn(&'static str)) -> Div {
+    static DRAWN: std::sync::Once = std::sync::Once::new();
+    DRAWN.call_once(|| artwork::add(LIST_ART, &include_bytes!("assets/questlist.svg")[..]));
+    let layer = |tile: [f32; 4], list: [f32; 4]| {
+        g.style(g.hover_icon(LIST_ART, TILE, list, list), |style| {
+            style.px::<4>(style.layout.corner_radii, 12.0);
+            style.background(tile);
+        })
+    };
+    let hovered = g.style(layer(BLURPLE, TEXT), |style| {
+        style.put(style.layout.position, 1u8);
+        style.px::<4>(style.layout.inset, 0.0);
+        style.put(style.layout.opacity, 1u32);
+        style.put(style.layout.opacity + 4, 0.0f32);
+    });
+    let hovered = g.group_hover(hovered, TILE_GROUP, |style| {
+        style.put(style.layout.opacity, 1u32);
+        style.put(style.layout.opacity + 4, 1.0f32);
+    });
+    let mut face = g.child(g.group(layer(TILE_COLOR, LIST_COLOR), TILE_GROUP), hovered);
+    if !count.is_empty() {
+        let width = match count.len() {
+            1 => 16.0,
+            2 => 22.0,
+            _ => 28.0,
+        };
+        let badge = g.style(g.flex(g.text(count, 12.0, 700.0, TEXT)), |style| {
+            style.put(style.layout.position, 1u8);
+            style.px::<1>(style.layout.inset + 8, -2.0);
+            style.px::<1>(style.layout.inset + 16, -2.0);
+            style.px::<1>(style.layout.size, width);
+            style.px::<1>(style.layout.size + 8, 16.0);
+            style.put(style.layout.align_items, 4u8);
+            style.put(style.layout.justify_content, 4u8);
+            style.px::<4>(style.layout.corner_radii, 8.0);
+            style.background(BLURPLE);
+        });
+        face = g.child(face, badge);
+    }
+    g.child(face, g.cover_button(arg, tooltip, 2, click))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -352,6 +404,11 @@ mod tests {
     fn a_failed_check_is_tried_again_sooner_than_the_next_hour() {
         let minutes = |failures| pause(failures).as_secs() / 60;
         assert_eq!([0, 1, 2, 3, 4, 9].map(minutes), [60, 1, 5, 15, 30, 30]);
+    }
+
+    #[test]
+    fn phoenix_is_served_the_list_icon_only_under_equicords_folder() {
+        assert!(LIST_ART.starts_with("equicord/"));
     }
 
     #[test]
