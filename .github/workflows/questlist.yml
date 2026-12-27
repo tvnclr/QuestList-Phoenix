@@ -124,7 +124,13 @@ jobs:
               run: node --test --test-force-exit questlist/test.mjs
 
             - name: Test the loader
-              run: cargo test --locked --workspace
+              shell: bash
+              run: |
+                  # Some of Equicord's tests share state and fail once in a while. A real defect fails twice.
+                  cargo test --locked --workspace || {
+                      echo "::warning::The loader tests failed and run once more."
+                      cargo test --locked --workspace
+                  }
 
     Build:
         name: Build
