@@ -1,0 +1,301 @@
+// What this fork changes in Equicord's updater: the repository its builds come from, how often it
+// looks for one, and the card that stays in Discord until the user restarts or puts it off.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+use crate::components::gpui::{Div, Gpui};
+use crate::patches::relaunch;
+use crate::plugin_api::notifications::{self, card};
+
+pub const REPO: &str = "tvnclr/QuestList-Phoenix";
+pub const REPO_URL: &str = "https://github.com/tvnclr/QuestList-Phoenix";
+pub const BUILD_URL: &str = concat!(
+    "https://github.com/tvnclr/QuestList-Phoenix/commit/",
+    env!("EQUICORD_GIT_HASH")
+);
+
+const FIRST_CHECK: Duration = Duration::from_secs(60);
+const CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
+const RETRY_MINUTES: [u64; 4] = [1, 5, 15, 30];
+
+const WIDTH: f32 = 340.0;
+const SLIDE: f32 = 28.0;
+const MOTION: Duration = Duration::from_millis(320);
+const FRAME: Duration = Duration::from_millis(16);
+
+const SURFACE: [f32; 4] = [0.65, 0.05, 0.14, 1.0];
+const TEXT: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+const BODY: [f32; 4] = [0.0, 0.0, 0.8, 1.0];
+const ACCENT: [f32; 4] = [0.992, 0.86, 0.64, 1.0];
+const ACCENT_TINT: [f32; 4] = [0.992, 0.86, 0.64, 0.16];
+
+// Mana button variants and size.
+const SECONDARY: u8 = 1;
+const DANGER: u8 = 2;
+const SMALL: u8 = 1;
+
+const LATER_ID: &str = "questlist-later";
+const ACCEPT_ID: &str = "questlist-accept";
+
+#[derive(Clone, Copy)]
+enum Offer {
+    Restart,
+    Update(fn()),
+}
+
+impl Offer {
+    fn words(self) -> [&'static str; 3] {
+        match self {
+            Offer::Restart => [
+                "QuestList updated",
+                "Restart Discord to use the new version.",
+                "Restart now",
+            ],
+            Offer::Update(_) => [
+                "QuestList update available",
+                "Install it now, then restart Discord.",
+                "Update now",
+            ],
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Shown {
+    offer: Offer,
+    since: Instant,
+    leaving: bool,
+}
+
+static CARD: Mutex<Option<Shown>> = Mutex::new(None);
+static OFFERED: AtomicBool = AtomicBool::new(false);
+
+fn shown() -> MutexGuard<'static, Option<Shown>> {
+    CARD.lock().unwrap_or_else(|err| err.into_inner())
+}
+
+/// The release published last that has `asset`. This repository publishes pre-releases, which GitHub leaves out of
+/// `releases/latest`.
+pub fn newest<'a>(releases: &'a Value, asset: &str) -> Option<&'a Value> {
+    releases
+        .as_array()?
+        .iter()
+        .filter(|release| release["draft"] != true)
+        .filter(|release| {
+            let mut assets = release["assets"].as_array().into_iter().flatten();
+            assets.any(|found| found["name"] == asset)
+        })
+        .max_by_key(|release| release["published_at"].as_str())
+}
+
+/// How long to wait for the next check after `failures` failed ones in a row.
+fn pause(failures: usize) -> Duration {
+    match failures {
+        0 => CHECK_EVERY,
+        failures => Duration::from_secs(60 * RETRY_MINUTES[(failures - 1).min(RETRY_MINUTES.len() - 1)]),
+    }
+}
+
+/// Checks now and then for as long as Discord runs.
+pub fn watch(check: fn(), failed: fn() -> bool) {
+    // Phoenix's HTTP client is not ready this early.
+    std::thread::spawn(move || {
+        let mut failures = 0;
+        std::thread::sleep(FIRST_CHECK);
+        loop {
+            check();
+            // A check and its download answer later, on other threads.
+            std::thread::sleep(FIRST_CHECK);
+            failures = if failed() { failures + 1 } else { 0 };
+            std::thread::sleep(pause(failures));
+        }
+    });
+}
+
+/// An update is installed and waits for a restart.
+pub fn updated() {
+    show(Offer::Restart);
+}
+
+/// Automatic updates are off and there is a new version. Offered once per run.
+pub fn available(update: fn()) {
+    if !OFFERED.swap(true, Ordering::Relaxed) {
+        show(Offer::Update(update));
+    }
+}
+
+fn show(offer: Offer) {
+    if !notifications::CARDS.load(Ordering::Relaxed) {
+        let [title, body, _] = offer.words();
+        return notifications::show(format!("{title}. {body}"));
+    }
+    *shown() = Some(Shown {
+        offer,
+        since: Instant::now(),
+        leaving: false,
+    });
+    animate();
+    notifications::wake();
+}
+
+fn leave() {
+    if let Some(card) = shown().as_mut().filter(|card| !card.leaving) {
+        card.since = Instant::now();
+        card.leaving = true;
+    }
+    animate();
+}
+
+fn animate() {
+    std::thread::spawn(|| {
+        let started = Instant::now();
+        while started.elapsed() < MOTION + FRAME * 2 {
+            card::redraw();
+            std::thread::sleep(FRAME);
+        }
+        shown().take_if(|card| card.leaving && card.since.elapsed() >= MOTION);
+        card::redraw();
+    });
+}
+
+fn on_later(_: &str) {
+    leave();
+}
+
+fn on_accept(_: &str) {
+    let Some(card) = *shown() else {
+        return;
+    };
+    match card.offer {
+        Offer::Restart => relaunch::request(),
+        Offer::Update(update) => {
+            leave();
+            update();
+        }
+    }
+}
+
+/// How much of the card shows, from 0 to 1.
+fn presence(elapsed: Duration, leaving: bool) -> f32 {
+    let done = (elapsed.as_secs_f32() / MOTION.as_secs_f32()).min(1.0);
+    let eased = 1.0 - (1.0 - done).powi(3);
+    if leaving { 1.0 - eased } else { eased }
+}
+
+fn frame(g: &Gpui, offer: Offer) -> Div {
+    let [title, body, accept] = offer.words();
+    let icon = g.style(g.flex(g.div()), |style| {
+        style.px::<2>(style.layout.size, 40.0);
+        style.px::<4>(style.layout.corner_radii, 10.0);
+        style.put(style.layout.align_items, 4u8);
+        style.put(style.layout.justify_content, 4u8);
+        style.flex_shrink(0.0);
+        style.background(ACCENT_TINT);
+    });
+    let icon = g.child(icon, g.hover_icon("icons/ListBullets.svg", 22.0, ACCENT, ACCENT));
+    let words = g.child(g.stack(2.0), g.text(title, 16.0, 600.0, TEXT));
+    let words = g.style(g.child(words, g.text(body, 14.0, 0.0, BODY)), |style| {
+        style.flex_grow(1.0);
+        style.flex_shrink(1.0);
+        style.px::<1>(style.layout.min_size, 0.0);
+    });
+    let header = g.style(g.flex(g.div()), |style| {
+        style.put(style.layout.align_items, 4u8);
+        style.px::<2>(style.layout.gap, 12.0);
+    });
+    let header = g.child(g.child(header, icon), words);
+
+    let buttons = g.style(g.flex(g.div()), |style| {
+        style.put(style.layout.justify_content, 1u8);
+        style.px::<2>(style.layout.gap, 8.0);
+    });
+    let buttons = g.button_for_icon_owned(buttons, LATER_ID, "", "Later", SECONDARY, SMALL, None, on_later);
+    let buttons = g.button_for_icon_owned(buttons, ACCEPT_ID, "", accept, DANGER, SMALL, None, on_accept);
+
+    let frame = g.style(g.stack(14.0), |style| {
+        style.px::<1>(style.layout.size, WIDTH);
+        style.px::<4>(style.layout.padding, 16.0);
+        style.px::<4>(style.layout.corner_radii, 10.0);
+        style.border();
+        style.background(SURFACE);
+    });
+    g.block_mouse(g.child(g.child(frame, header), buttons))
+}
+
+/// Drawn with Equicord's notification cards, in the corner they do not use.
+pub fn overlay() -> Option<[u64; 4]> {
+    let card = (*shown())?;
+    let g = Gpui;
+    let elapsed = card.since.elapsed();
+    let presence = presence(elapsed, card.leaving);
+    let mut frame = frame(&g, card.offer);
+    if elapsed < MOTION {
+        frame = g.child(frame, card::animation_tick(&g, u64::MAX));
+    }
+    let bottom = crate::api::settings_model::value("notifications.position")
+        .is_some_and(|position| position.as_str() == Some("top-right"));
+    let height = card::window_size().filter(|_| bottom).map(|[_, height]| height);
+    let corner = g.style(g.stack(0.0), |style| {
+        style.put(style.layout.position, 1u8);
+        style.px::<1>(style.layout.inset, 0.0);
+        style.px::<1>(style.layout.inset + 8, -card::CAPTIONS - SLIDE * (1.0 - presence));
+        style.px::<1>(style.layout.size, WIDTH + 32.0);
+        style.px::<4>(style.layout.padding, 16.0);
+        style.put(style.layout.opacity, 1u32);
+        style.put(style.layout.opacity + 4, presence);
+        if let Some(height) = height {
+            style.px::<1>(style.layout.size + 8, height);
+            style.put(style.layout.justify_content, 1u8);
+        } else {
+            style.px::<1>(style.layout.padding, 48.0);
+        }
+    });
+    g.deferred(g.child(corner, frame))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn the_release_published_last_with_the_asset_is_the_newest() {
+        let release = |tag: &str, day: &str, draft: bool, asset: &str| {
+            json!({
+                "tag_name": tag,
+                "published_at": format!("2026-12-{day}T00:00:00Z"),
+                "draft": draft,
+                "prerelease": true,
+                "assets": [{ "name": asset }],
+            })
+        };
+        let releases = json!([
+            release("old", "27", false, "equicord.dll"),
+            release("newest", "29", false, "equicord.dll"),
+            release("draft", "30", true, "equicord.dll"),
+            release("without", "31", false, "notes.txt"),
+        ]);
+        assert_eq!(newest(&releases, "equicord.dll").unwrap()["tag_name"], "newest");
+        assert!(newest(&json!([]), "equicord.dll").is_none());
+        assert!(newest(&json!({ "message": "made up" }), "equicord.dll").is_none());
+    }
+
+    #[test]
+    fn a_failed_check_is_tried_again_sooner_than_the_next_hour() {
+        let minutes = |failures| pause(failures).as_secs() / 60;
+        assert_eq!([0, 1, 2, 3, 4, 9].map(minutes), [60, 1, 5, 15, 30, 30]);
+    }
+
+    #[test]
+    fn the_card_eases_in_and_out() {
+        assert_eq!(presence(Duration::ZERO, false), 0.0);
+        assert_eq!(presence(MOTION, false), 1.0);
+        assert_eq!(presence(Duration::ZERO, true), 1.0);
+        assert_eq!(presence(MOTION * 2, true), 0.0);
+        assert!(presence(MOTION / 2, false) > 0.8);
+    }
+}

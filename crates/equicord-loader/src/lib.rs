@@ -6,6 +6,7 @@ mod plugin_api;
 mod plugins;
 #[cfg(windows)]
 mod proxy;
+mod questlist;
 mod sqlite;
 #[cfg(windows)]
 mod taskbar_icon;

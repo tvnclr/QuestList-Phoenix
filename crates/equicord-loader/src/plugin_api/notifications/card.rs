@@ -509,6 +509,7 @@ pub fn overlay() -> Vec<[u64; 4]> {
     let queued = if bottom { Corner::BottomRight } else { Corner::TopRight };
     let mut columns = Vec::new();
     columns.extend(crate::plugin_api::notices::banner::overlay());
+    columns.extend(crate::questlist::overlay());
     for corner in [
         Corner::TopLeft,
         Corner::TopRight,
