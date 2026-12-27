@@ -148,7 +148,7 @@ function contentOf(view: View): Node[] {
         : messageOf("icons/Quests.svg", "No quests right now", "New quests show up here as soon as Discord releases them.")];
 }
 
-function counterOf(count: number, label: string, color: string): Node {
+function counterOf(count: number | string, label: string, color: string): Node {
     return {
         type: "row", gap: 6,
         children: [
@@ -161,7 +161,7 @@ function counterOf(count: number, label: string, color: string): Node {
 
 export function bodyOf(view: View): Node {
     const all = buildRows(view.quests ?? [], { ...view.filter, search: "", claimed: true, expired: true });
-    const count = (stage: Stage) => all.filter(row => row.stage === stage).length;
+    const count = (stage: Stage) => view.quests ? all.filter(row => row.stage === stage).length : "–";
     return {
         type: "stack", gap: 12,
         children: [
