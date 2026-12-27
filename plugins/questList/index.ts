@@ -45,6 +45,7 @@ let loading: Promise<void> | undefined;
 let modal: Equicord.CustomModalHandle | undefined;
 let removeButton: (() => void) | undefined;
 let search = "";
+let shownCount = 0;
 let shownAt = 0;
 let animation: number | undefined;
 let retry: number | undefined;
@@ -123,6 +124,8 @@ function refreshView() {
 function updateButton() {
     if (!removeButton) return;
     const count = countAvailable(quests ?? [], settings.store.useQuestifyColors);
+    if (count === shownCount) return;
+    shownCount = count;
     updateServerListElement(BUTTON, {
         tooltip: count ? `Quest List (${count} available)` : "Quest List",
         questList: count > 99 ? "99+" : count ? String(count) : "",
@@ -275,6 +278,7 @@ definePlugin({
     },
 
     start() {
+        shownCount = 0;
         removeButton = addServerListElement(BUTTON, {
             // Drawn by questlist.rs, with this as its counter.
             questList: "",

@@ -11,8 +11,10 @@ use serde_json::Value;
 use crate::api::rest::Response;
 use crate::components::artwork;
 use crate::components::gpui::{Div, Gpui};
+use crate::log;
 use crate::patches::relaunch;
 use crate::plugin_api::notifications::{self, card};
+use crate::plugin_api::surface_classes;
 
 pub const REPO: &str = "tvnclr/QuestList-Phoenix";
 pub const REPO_URL: &str = "https://github.com/tvnclr/QuestList-Phoenix";
@@ -25,6 +27,9 @@ const FIRST_CHECK: Duration = Duration::from_secs(60);
 const CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
 const DOWNLOAD_LIMIT: Duration = Duration::from_secs(10 * 60);
 const RETRY_MINUTES: [u64; 4] = [1, 5, 15, 30];
+
+const REDRAW_SOON: Duration = Duration::from_millis(250);
+const REDRAW_LATER: Duration = Duration::from_secs(15);
 
 const WIDTH: f32 = 340.0;
 const SLIDE: f32 = 28.0;
@@ -302,8 +307,50 @@ pub fn overlay() -> Option<[u64; 4]> {
     g.deferred(g.child(corner, frame))
 }
 
+/// The count the rail should show, the one it drew last, and whether a thread is asking for it.
+struct Count {
+    wanted: String,
+    drawn: String,
+    asking: bool,
+}
+
+static COUNT: Mutex<Count> = Mutex::new(Count {
+    wanted: String::new(),
+    drawn: String::new(),
+    asking: false,
+});
+
+fn count_state() -> MutexGuard<'static, Count> {
+    COUNT.lock().unwrap_or_else(|err| err.into_inner())
+}
+
+/// The rail keeps what it drew until the mouse reaches it, whatever view is notified. Only a redraw of the whole
+/// window gets through, asked for until the tile was drawn with `count`.
+pub fn redraw_tile(count: String) {
+    let mut state = count_state();
+    state.wanted = count;
+    if state.asking || state.wanted == state.drawn {
+        return;
+    }
+    state.asking = true;
+    drop(state);
+    std::thread::spawn(|| {
+        for attempt in 1u32.. {
+            std::thread::sleep(if attempt <= 20 { REDRAW_SOON } else { REDRAW_LATER });
+            let mut state = count_state();
+            if state.wanted == state.drawn {
+                state.asking = false;
+                return log(&format!("questlist: counter drawn after {} requests", attempt - 1));
+            }
+            drop(state);
+            surface_classes::redraw();
+        }
+    });
+}
+
 /// The button of the quest list. `count` is empty when nothing is open.
 pub fn tile(g: &Gpui, arg: &'static str, tooltip: &str, count: &str, click: fn(&'static str)) -> Div {
+    count_state().drawn = count.to_owned();
     static DRAWN: std::sync::Once = std::sync::Once::new();
     DRAWN.call_once(|| artwork::add(LIST_ART, &include_bytes!("assets/questlist.svg")[..]));
     let layer = |tile: [f32; 4], list: [f32; 4]| {
