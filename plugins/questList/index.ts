@@ -11,6 +11,15 @@ import { buildRows, countAvailable, detailOf, Filter, parseQuests, percentOf, Qu
 import { bodyOf, footerOf, REVEAL, View } from "./view";
 
 const BUTTON = "questlist-button";
+/** As in QuestList for the older Discord: the counter in the button's blue, no pill beside it. */
+const LOOK = {
+    icon: "icons/ListBullets.svg",
+    iconSize: 22,
+    label: "Quest List",
+    badgeColor: "#5865f2",
+    badgeTextColor: "#ffffff",
+    showPill: false,
+};
 const FRAME = 33;
 const POLL = 30 * 60_000;
 const RETRIES = [10_000, 30_000, 60_000, 5 * 60_000];
@@ -123,11 +132,8 @@ function updateButton() {
     if (!removeButton) return;
     const count = countAvailable(quests ?? [], settings.store.useQuestifyColors);
     updateServerListElement(BUTTON, {
-        icon: "icons/ListBullets.svg",
-        iconSize: 24,
-        label: "Quest List",
+        ...LOOK,
         tooltip: count ? `Quest List (${count} available)` : "Quest List",
-        selected: !!modal,
         badge: count > 99 ? "99+" : count,
     });
 }
@@ -190,7 +196,6 @@ function closed() {
     modal = undefined;
     clearInterval(animation);
     animation = undefined;
-    updateButton();
 }
 
 function openQuestsPage(id?: string) {
@@ -240,7 +245,6 @@ function openList() {
         return;
     }
     modal = opened;
-    updateButton();
     animate();
 }
 
@@ -281,9 +285,7 @@ definePlugin({
 
     start() {
         removeButton = addServerListElement(BUTTON, {
-            icon: "icons/ListBullets.svg",
-            iconSize: 24,
-            label: "Quest List",
+            ...LOOK,
             tooltip: "Quest List",
             onClick: openList,
             onContextMenu: () => void openServerListElementMenu(BUTTON, menu),

@@ -93,7 +93,7 @@ test("rows go from claimable to expired, the sooner deadline first", async () =>
     await settle();
     assert.deepEqual(titles(app), ["Finished Game", "Running Game", "Pokémon Sooner", "New Later", "Claimed Game", "Ignored Game", "Expired Game"]);
     assert.equal(app.button.badge, 4);
-    assert.equal(app.button.selected, true);
+    assert.equal(app.button.badgeColor, "#5865f2");
     assert(texts(app).includes("Play · 15 min · 50% · ends in 2 days"));
     assert(texts(app).includes("1,700 Orbs"));
     assert(texts(app).includes("Avatar Decoration"));
@@ -162,7 +162,6 @@ test("a row opens its quest on Discord's Quests page and closes the list", async
     app.modal.onAction("open:6");
     assert.deepEqual(app.opened, ["discord://-/quest-home#6"]);
     assert.equal(app.modal, undefined);
-    assert.equal(app.button.selected, false);
     app.button.onClick();
     assert.equal(app.modal.title, "Quests");
     app.stop();
