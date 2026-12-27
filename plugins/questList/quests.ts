@@ -230,7 +230,7 @@ export function rewardOf({ config }: Quest): { text: string; orbs: boolean; } {
         return { text: `${String(orbs).replace(/\B(?=(\d{3})+$)/g, ",")} Orbs`, orbs: true };
     }
     const name = reward?.messages?.name ?? "";
-    return { text: name.length > 24 ? `${name.slice(0, 23).trimEnd()}…` : name, orbs: false };
+    return { text: name.length > 36 ? `${name.slice(0, 35).trimEnd()}…` : name, orbs: false };
 }
 
 export function tileUrls({ id, config }: Quest): string[] {

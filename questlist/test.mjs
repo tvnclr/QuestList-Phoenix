@@ -56,10 +56,11 @@ export function start({ quests = QUESTS, get, questify, native = true } = {}) {
                 update: (_, meta) => Object.assign(app.button, meta),
                 remove() { }, list() { }, openMenu: (_, items) => app.menu = items(),
             },
+            overlay: { viewport: () => ({ width: 1280, height: 720 }), draw() { } },
             modals: {
                 open(options) {
                     app.modal = { ...options };
-                    return { native, update: next => Object.assign(app.modal, next), close: () => (options.onClose(), app.modal = undefined) };
+                    return { native, update: next => Object.assign(app.modal, next), close: () => app.modal = undefined };
                 },
                 alert: (title, body) => app.alert = body,
                 confirm() { },
@@ -162,6 +163,8 @@ test("a row opens its quest on Discord's Quests page and closes the list", async
     assert.deepEqual(app.opened, ["discord://-/quest-home#6"]);
     assert.equal(app.modal, undefined);
     assert.equal(app.button.selected, false);
+    app.button.onClick();
+    assert.equal(app.modal.title, "Quests");
     app.stop();
 });
 

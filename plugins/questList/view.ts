@@ -12,6 +12,8 @@ const ACCENTS: Record<Stage, string> = {
 };
 const LABELS: Partial<Record<Stage, string>> = { claimed: "Claimed", ignored: "Ignored", expired: "Expired" };
 const SKELETON_ROWS = 6;
+/** What Phoenix leaves around a modal, and what the modal holds besides the rows. A taller list hides the footer. */
+const AROUND_ROWS = 366;
 const STAGGER = 35;
 const FADE = 240;
 /** When the last row that fades in on its own is fully shown. */
@@ -27,6 +29,8 @@ export interface View {
     age: number;
     /** The filled part of each bar as it is drawn now, in percent. */
     bars: ReadonlyMap<string, number>;
+    /** Of the window. */
+    height: number;
     tileOf(quest: Quest): string | undefined;
 }
 
@@ -122,9 +126,9 @@ function skeletonOf(index: number, age: number): Node {
     };
 }
 
-function messageOf(icon: string, title: string, detail: string, button?: Node): Node {
+function messageOf(view: View, icon: string, title: string, detail: string, button?: Node): Node {
     return {
-        type: "stack", gap: 10, align: "center", justify: "center", height: 300,
+        type: "stack", gap: 10, align: "center", justify: "center", height: Math.max(180, Math.min(300, view.height - AROUND_ROWS)),
         children: [
             { type: "icon", icon, size: 40, color: "muted" },
             { type: "text", text: title, size: 16, weight: 600 },
@@ -137,15 +141,15 @@ function messageOf(icon: string, title: string, detail: string, button?: Node): 
 function contentOf(view: View): Node[] {
     if (!view.quests) {
         if (!view.error) return Array.from({ length: SKELETON_ROWS }, (_, index) => skeletonOf(index, view.age));
-        return [messageOf("icons/CircleError.svg", "Could not load your quests", view.error, {
+        return [messageOf(view, "icons/CircleError.svg", "Could not load your quests", view.error, {
             type: "button", id: "retry", label: "Try Again", variant: "primary", size: "small", action: "refresh",
         })];
     }
     const rows = buildRows(view.quests, view.filter);
     if (rows.length) return rows.map((row, index) => rowOf(row, index, view));
     return [view.filter.search.trim()
-        ? messageOf("icons/MagnifyingGlass.svg", "No quest found", `Nothing matches “${view.filter.search.trim()}”.`)
-        : messageOf("icons/Quests.svg", "No quests right now", "New quests show up here as soon as Discord releases them.")];
+        ? messageOf(view, "icons/MagnifyingGlass.svg", "No quest found", `Nothing matches “${view.filter.search.trim()}”.`)
+        : messageOf(view, "icons/Quests.svg", "No quests right now", "New quests show up here as soon as Discord releases them.")];
 }
 
 function counterOf(count: number | string, label: string, color: string): Node {
@@ -184,7 +188,7 @@ export function bodyOf(view: View): Node {
                     },
                 ],
             },
-            { type: "scroll", id: "quests", height: 440, gap: 6, children: contentOf(view) },
+            { type: "scroll", id: "quests", height: Math.max(180, Math.min(620, view.height - AROUND_ROWS)), gap: 6, children: contentOf(view) },
         ],
     };
 }

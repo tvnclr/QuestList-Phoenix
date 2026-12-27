@@ -1,3 +1,4 @@
+import { viewport } from "@api/Overlay";
 import { RestAPI } from "@api/RestAPI";
 import { addServerListElement, openServerListElementMenu, updateServerListElement } from "@api/ServerList";
 import { definePluginSettings, SettingsStore } from "@api/Settings";
@@ -78,7 +79,7 @@ async function findTileAddress(urls: string[]) {
 }
 
 function view(): View {
-    return { quests, error, filter: filter(), refreshing: !!loading, accepting, age: Date.now() - shownAt, bars, tileOf };
+    return { quests, error, filter: filter(), refreshing: !!loading, accepting, age: Date.now() - shownAt, bars, height: viewport()?.height ?? 720, tileOf };
 }
 
 function draw() {
@@ -185,8 +186,17 @@ async function accept(id: string) {
     }
 }
 
+function closed() {
+    modal = undefined;
+    clearInterval(animation);
+    animation = undefined;
+    updateButton();
+}
+
 function openQuestsPage(id?: string) {
+    // Closing it from here does not call onClose.
     modal?.close();
+    closed();
     openExternal?.(`discord://-/quest-home${id ? `#${id}` : ""}`);
 }
 
@@ -222,12 +232,7 @@ function openList() {
         body: bodyOf(now),
         footer: footerOf(now),
         onAction,
-        onClose() {
-            modal = undefined;
-            clearInterval(animation);
-            animation = undefined;
-            updateButton();
-        },
+        onClose: closed,
     });
     if (!opened.native) {
         const lines = buildRows(quests ?? [], filter()).map(row => `${titleOf(row.quest)}: ${detailOf(row)}`);
@@ -297,10 +302,8 @@ definePlugin({
         timers.forEach(clearInterval);
         clearTimeout(retry);
         retry = undefined;
-        clearInterval(animation);
-        animation = undefined;
         modal?.close();
-        modal = undefined;
+        closed();
         removeButton?.();
         removeButton = undefined;
         quests = undefined;
