@@ -1,0 +1,218 @@
+name: QuestList
+on:
+    schedule:
+        - cron: "17 * * * *"
+    workflow_dispatch:
+    push:
+        branches:
+            - main
+permissions:
+    contents: read
+concurrency:
+    group: ${{ github.workflow }}
+    cancel-in-progress: false
+
+jobs:
+    Plan:
+        name: Sync and decide
+        if: github.repository == 'tvnclr/QuestList-Phoenix'
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        permissions:
+            actions: write
+            contents: write
+        env:
+            GH_TOKEN: ${{ github.token }}
+            GH_REPO: ${{ github.repository }}
+        outputs:
+            build: ${{ steps.version.outputs.build }}
+            head: ${{ steps.version.outputs.head }}
+            version: ${{ steps.version.outputs.version }}
+
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  ref: main
+                  fetch-depth: 0
+                  # The workflow's own token may not push a change to a workflow file, which upstream makes now and then.
+                  token: ${{ secrets.QL_SYNC_TOKEN || github.token }}
+
+            - name: Keep upstream workflows off
+              run: gh workflow list --all --json name,state --jq '.[] | select(.state == "active" and .name != "QuestList") | .name' | while read -r name; do gh workflow disable "$name"; done
+
+            - name: Slow down after repeated failures
+              id: pace
+              if: github.event_name == 'schedule'
+              run: |
+                  failed=$(gh run list --workflow questlist.yml --commit "$(git rev-parse HEAD)" --status failure --json databaseId --jq length)
+                  if [ "$failed" -ge 3 ] && [ "$(date -u +%H)" != 12 ]; then
+                      echo "This commit failed $failed times. It is tried again once a day until something changes."
+                      echo "rest=true" >> "$GITHUB_OUTPUT"
+                  fi
+
+            - name: Merge Equicord
+              if: steps.pace.outputs.rest != 'true'
+              run: |
+                  git config user.name "github-actions[bot]"
+                  git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+                  git remote add upstream https://github.com/Equicord/Equicord-2.git
+                  git fetch --no-tags upstream main
+                  if ! git merge --no-edit upstream/main; then
+                      echo "::error::Equicord changed a line that QuestList changes too: $(git diff --name-only --diff-filter=U | tr '\n' ' '). Merge it by hand."
+                      exit 1
+                  fi
+                  if ! git push origin HEAD:main; then
+                      echo "::error::GitHub refused the merge. When Equicord changed a workflow file, merge and push it by hand or register QL_SYNC_TOKEN."
+                      exit 1
+                  fi
+
+            - name: Version
+              id: version
+              if: steps.pace.outputs.rest != 'true'
+              run: |
+                  head=$(git rev-parse HEAD)
+                  last=$(gh api "repos/$GH_REPO/releases?per_page=20" --jq 'max_by(.published_at).target_commitish // ""')
+                  if [ "$last" = "$head" ]; then
+                      echo "Nothing new since the last release."
+                      exit 0
+                  fi
+                  day=$(date -u -d "-3 hours" +%Y.%-m.%-d)
+                  number=$(gh api "repos/$GH_REPO/releases?per_page=100" --jq "[.[].tag_name | select(startswith(\"v$day.\"))] | length")
+                  {
+                      echo "build=true"
+                      echo "head=$head"
+                      echo "version=$day.$((number + 1))"
+                  } >> "$GITHUB_OUTPUT"
+
+    Test:
+        name: Test
+        needs: Plan
+        if: needs.Plan.outputs.build == 'true'
+        runs-on: windows-latest
+        timeout-minutes: 45
+
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  ref: ${{ needs.Plan.outputs.head }}
+                  persist-credentials: false
+
+            - name: Setup pnpm
+              uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+              with:
+                  version: 12
+
+            - name: Setup Node
+              uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+              with:
+                  node-version: 24
+                  cache: pnpm
+                  cache-dependency-path: plugins/pnpm-lock.yaml
+
+            - name: Install plugin toolchain
+              run: pnpm --dir plugins install --frozen-lockfile
+
+            - name: Type-check plugins
+              run: pnpm --dir plugins run check
+
+            - name: Bundle plugins
+              run: pnpm --dir plugins run bundle
+
+            - name: Test the plugin
+              run: node --test --test-force-exit questlist/test.mjs
+
+            - name: Test the loader
+              run: cargo test --locked --workspace
+
+    Build:
+        name: Build
+        needs: Plan
+        if: needs.Plan.outputs.build == 'true'
+        runs-on: windows-latest
+        timeout-minutes: 45
+        defaults:
+            run:
+                shell: bash
+
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  ref: ${{ needs.Plan.outputs.head }}
+                  persist-credentials: false
+
+            - name: Setup pnpm
+              uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+              with:
+                  version: 12
+
+            - name: Setup Node
+              uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+              with:
+                  node-version: 24
+                  cache: pnpm
+                  cache-dependency-path: plugins/pnpm-lock.yaml
+
+            - name: Install plugin toolchain
+              run: pnpm --dir plugins install --frozen-lockfile
+
+            - name: Bundle plugins
+              run: pnpm --dir plugins run bundle
+
+            - name: Build
+              run: cargo build --release --locked
+
+            - name: Check the build
+              env:
+                  HEAD: ${{ needs.Plan.outputs.head }}
+              run: |
+                  dll=target/release/equicord.dll
+                  for text in "questlist-button" "tvnclr/QuestList-Phoenix" "QuestList updated" "$HEAD"; do
+                      grep -qaF "$text" "$dll" || { echo "::error::$text is not in the build."; exit 1; }
+                  done
+                  for text in "Equicord has been updated" "A new version of Equicord is available"; do
+                      if grep -qaF "$text" "$dll"; then
+                          echo "::error::Equicord's own update notice is in the build: $text"
+                          exit 1
+                      fi
+                  done
+
+            - name: Upload the build
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: windows
+                  path: |
+                      target/release/equicord.dll
+                      target/release/equicord-inject.exe
+                  if-no-files-found: error
+
+    Publish:
+        name: Publish
+        needs:
+            - Plan
+            - Test
+            - Build
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        permissions:
+            contents: write
+
+        steps:
+            - name: Download the build
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  path: build
+                  merge-multiple: true
+
+            - name: Publish the pre-release
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  GH_REPO: ${{ github.repository }}
+                  HEAD: ${{ needs.Plan.outputs.head }}
+                  VERSION: ${{ needs.Plan.outputs.version }}
+              run: |
+                  gh release create "v$VERSION" build/equicord.dll build/equicord-inject.exe \
+                      --target "$HEAD" --title "QuestList Phoenix $VERSION" --prerelease \
+                      --notes "Test build of QuestList for Discord Phoenix on Windows, made from $HEAD. Installed copies update themselves."
