@@ -389,7 +389,7 @@ fn download_update(url: String, size: usize, redirects_left: u8) {
         "path": url,
         "headers": { "Accept": "application/octet-stream" },
     });
-    rest::external(&request, move |result| match result {
+    questlist::download(&request, size, move |result| match result {
         Ok(response) if (300..400).contains(&response.status) => {
             let loc = response
                 .headers

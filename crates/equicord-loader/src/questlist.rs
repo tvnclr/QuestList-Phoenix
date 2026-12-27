@@ -1,5 +1,5 @@
 // What this fork changes in Equicord's updater: the repository its builds come from, how often it
-// looks for one, and the card that stays in Discord until the user restarts or puts it off.
+// looks for one, how it downloads one, and the card that stays in Discord until the user restarts or puts it off.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use crate::api::rest::Response;
 use crate::components::gpui::{Div, Gpui};
 use crate::patches::relaunch;
 use crate::plugin_api::notifications::{self, card};
@@ -20,6 +21,7 @@ pub const BUILD_URL: &str = concat!(
 
 const FIRST_CHECK: Duration = Duration::from_secs(60);
 const CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
+const DOWNLOAD_LIMIT: Duration = Duration::from_secs(10 * 60);
 const RETRY_MINUTES: [u64; 4] = [1, 5, 15, 30];
 
 const WIDTH: f32 = 340.0;
@@ -90,6 +92,40 @@ pub fn newest<'a>(releases: &'a Value, asset: &str) -> Option<&'a Value> {
             assets.any(|found| found["name"] == asset)
         })
         .max_by_key(|release| release["published_at"].as_str())
+}
+
+/// Equicord's own requests end after 15 seconds or 10 MiB, and a build is larger than that.
+pub fn download(request: &Value, size: usize, done: impl FnOnce(Result<Response, String>) + Send + 'static) {
+    let url = request["path"].as_str().unwrap_or_default().to_owned();
+    std::thread::spawn(move || done(read(&url, size)));
+}
+
+fn read(url: &str, size: usize) -> Result<Response, String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(DOWNLOAD_LIMIT))
+        .https_only(!cfg!(test))
+        .max_redirects(5)
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let mut response = agent
+        .get(url)
+        .header("Accept", "application/octet-stream")
+        .call()
+        .map_err(|err| format!("download failed: {err}"))?;
+    let status = response.status().as_u16();
+    let bytes = response
+        .body_mut()
+        .with_config()
+        .limit(size as u64 + 1)
+        .read_to_vec()
+        .map_err(|err| format!("download broke off: {err}"))?;
+    Ok(Response {
+        status,
+        headers: Default::default(),
+        text: String::new(),
+        bytes,
+    })
 }
 
 /// How long to wait for the next check after `failures` failed ones in a row.
@@ -282,6 +318,34 @@ mod tests {
         assert_eq!(newest(&releases, "equicord.dll").unwrap()["tag_name"], "newest");
         assert!(newest(&json!([]), "equicord.dll").is_none());
         assert!(newest(&json!({ "message": "made up" }), "equicord.dll").is_none());
+    }
+
+    #[test]
+    fn a_build_larger_than_equicords_limit_downloads_whole_through_a_redirect() {
+        use std::io::{Read, Write};
+        const SIZE: usize = 12 << 20;
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", server.local_addr().unwrap());
+        let target = format!("{url}/build");
+        std::thread::spawn(move || {
+            let answers = [
+                (format!("302 Found\r\nLocation: {target}"), Vec::new()),
+                ("200 OK".to_owned(), vec![7u8; SIZE]),
+            ];
+            for (head, body) in answers {
+                let (mut stream, _) = server.accept().unwrap();
+                let _ = stream.read(&mut [0; 4096]).unwrap();
+                let length = body.len();
+                write!(
+                    stream,
+                    "HTTP/1.1 {head}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n"
+                )
+                .unwrap();
+                stream.write_all(&body).unwrap();
+            }
+        });
+        let response = read(&url, SIZE).unwrap();
+        assert_eq!((response.status, response.bytes.len()), (200, SIZE));
     }
 
     #[test]
