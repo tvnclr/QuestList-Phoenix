@@ -36,7 +36,8 @@ export const QUESTS = [
 
 export function start({ quests = QUESTS, get, post, questify, native = true, open, settings } = {}) {
     const app = { modal: undefined, closes: 0, button: undefined, calls: [], opened: [], toasts: [], timers: new Set() };
-    const Settings = { plugins: { Questify: questify } };
+    const Settings = { plugins: { Questify: questify ?? {} } };
+    app.settings = Settings.plugins;
     const equicord = {
         OptionType: { BOOLEAN: "boolean" },
         definePlugin: plugin => app.plugin = plugin,
@@ -109,6 +110,23 @@ test("rows go from claimable to expired, the sooner deadline first", async () =>
     assert(texts(app).includes("1,700 Orbs"));
     assert(texts(app).includes("Avatar Decoration"));
     assert.equal(all(app, "image")[0].src, "https://cdn.discordapp.com/assets/quests/6/tile.png");
+    app.stop();
+});
+
+test("a quest is ignored and brought back in the list, without turning Questify on", async () => {
+    const app = start();
+    app.button.onClick();
+    await settle();
+    assert.equal(app.button.questList, "5");
+    app.modal.onAction("ignore:4");
+    assert.deepEqual(structuredClone(app.settings.Questify), { ignoredQuestIDs: { questIDs: ["4"] } });
+    assert.equal(app.button.questList, "4");
+    assert.equal(titles(app).indexOf("Pokémon Sooner"), titles(app).length - 2);
+    const actions = () => nodes(app.modal.body).map(node => node.action).filter(action => /ignore:/.test(action ?? ""));
+    assert.deepEqual(actions(), ["ignore:6", "ignore:5", "ignore:3", "ignore:7", "unignore:4"].sort((a, b) => actions().indexOf(a) - actions().indexOf(b)));
+    app.modal.onAction("unignore:4");
+    assert.deepEqual([...app.settings.Questify.ignoredQuestIDs.questIDs], []);
+    assert.equal(app.button.questList, "5");
     app.stop();
 });
 

@@ -219,6 +219,22 @@ test("quests wait in line, one at a time, and leave the line with a click", asyn
     assert.match(app.words("4"), /^Completing/);
 });
 
+test("ignoring a quest stops it and keeps Questify away from it", async () => {
+    const app = await run([quest("1", "WATCH_VIDEO", 60, true), quest("2", "WATCH_VIDEO", 60)]);
+    await app.click("1");
+    await app.advance(3000);
+    assert.match(app.words("1"), /^Completing/);
+    app.modal.onAction("ignore:1");
+    await app.advance(60_000);
+    const sent = app.posts.length;
+    await app.advance(60_000);
+    assert.equal(app.posts.length, sent);
+    assert.deepEqual([...app.store.ignoredQuestIDs.questIDs], ["1"]);
+    app.modal.onAction("unignore:1");
+    await app.advance(1000);
+    assert.match(app.words("1"), /^(Complete|Resume)/);
+});
+
 test("with simultaneous completion every quest runs at once", async () => {
     const app = await run(["1", "2"].map(id => quest(id, "WATCH_VIDEO", 30)), { questify: { autoCompleteQuestsSimultaneously: true } });
     await app.click("1");

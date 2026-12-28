@@ -8,7 +8,7 @@ import { openExternal, showToast } from "@utils/native";
 import definePlugin, { OptionType } from "@utils/types";
 
 import { check, completionOf, connect, isRunning, percentRunning, start, stop } from "./completion";
-import { buildRows, claimsDirectly, countAvailable, detailOf, EVERY_PLATFORM, Filter, openQuests, parseQuests, percentOf, Quest, Row, tileUrls, titleOf, UserStatus } from "./quests";
+import { buildRows, claimsDirectly, countAvailable, detailOf, EVERY_PLATFORM, Filter, openQuests, parseQuests, percentOf, Quest, Row, setIgnored, tileUrls, titleOf, UserStatus } from "./quests";
 import { bodyOf, footerOf, REVEAL, View } from "./view";
 
 const BUTTON = "questlist-button";
@@ -26,7 +26,7 @@ const DRAWING = 150;
 const settings = definePluginSettings({
     useQuestifyColors: {
         type: OptionType.BOOLEAN,
-        description: "Use the colors, the order and the ignored quests set in Questify while it is enabled.",
+        description: "Use the colors and the order set in Questify while it is enabled.",
         default: true,
         onChange: () => refreshView(),
     },
@@ -143,7 +143,7 @@ function refreshView() {
 
 function updateButton() {
     if (!removeButton) return;
-    const count = countAvailable(quests ?? [], settings.store.useQuestifyColors);
+    const count = countAvailable(quests ?? []);
     if (count === shownCount) return;
     shownCount = count;
     updateServerListElement(BUTTON, {
@@ -291,6 +291,13 @@ function openQuestsPage(id?: string) {
     openExternal?.(`discord://-/quest-home${id ? `#${id}` : ""}`);
 }
 
+/** An ignored quest leaves the counter and goes to the end of the list, and Questify leaves it alone. */
+function ignore(id: string, ignored: boolean) {
+    if (ignored) stop(id);
+    setIgnored(id, ignored);
+    questifyChanged();
+}
+
 function onAction(action: string, value = "") {
     const [name, id] = action.split(":");
     if (name === "search") {
@@ -307,6 +314,7 @@ function onAction(action: string, value = "") {
         animate();
     } else if (name === "home") openQuestsPage();
     else if (name === "open") openQuestsPage(id);
+    else if (name === "ignore" || name === "unignore") ignore(id, name === "ignore");
     else if (name === "claim") void claim(id);
     else if (name === "accept") void accept(id, false);
     else if (name === "start") void accept(id, true);

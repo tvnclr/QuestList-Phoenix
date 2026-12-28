@@ -98,9 +98,18 @@ function questify(active: boolean): any {
     return active && settings?.enabled ? settings : null;
 }
 
-function ignoredIds(active: boolean): Set<string> {
-    const ids = questify(active)?.ignoredQuestIDs?.questIDs;
+/** There is one list of ignored quests, Questify's. It counts and changes here even while Questify is off. */
+function ignoredIds(): Set<string> {
+    const saved = Settings.plugins?.Questify?.ignoredQuestIDs;
+    const ids = Array.isArray(saved) ? saved : saved?.questIDs;
     return new Set(Array.isArray(ids) ? ids.map(String) : []);
+}
+
+export function setIgnored(id: string, ignored: boolean) {
+    const ids = ignoredIds();
+    if (ignored) ids.add(id);
+    else ids.delete(id);
+    Settings.plugins.Questify.ignoredQuestIDs = { questIDs: [...ids] };
 }
 
 export function colorOf(status: Status, active: boolean): number | null {
@@ -136,7 +145,7 @@ function matches({ config }: Quest, words: string[]): boolean {
 }
 
 export function buildRows(quests: Quest[], filter: Filter): Row[] {
-    const ignored = ignoredIds(filter.questify);
+    const ignored = ignoredIds();
     const chosen = questify(filter.questify)?.questOrder;
     const order = [...new Set<Status>([...(Array.isArray(chosen) ? chosen : []), ...ORDER])];
     const words = normalize(filter.search).split(/\s+/).filter(Boolean);
@@ -172,8 +181,8 @@ export function openQuests(quests: Quest[]): Quest[] {
 }
 
 /** Quests that can still be done or claimed. */
-export function countAvailable(quests: Quest[], active: boolean): number {
-    const ignored = ignoredIds(active);
+export function countAvailable(quests: Quest[]): number {
+    const ignored = ignoredIds();
     return quests.filter(quest => {
         if (statusOf(quest, ignored) !== "UNCLAIMED") return false;
         const claimBy = time(quest.config.rewards_config?.rewards_expire_at);

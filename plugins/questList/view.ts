@@ -96,6 +96,16 @@ function actionOf({ quest, stage }: Row, view: View): Node {
     };
 }
 
+/** Ignores a quest or brings it back. A claimed or expired one keeps the room, so the buttons stay in line. */
+function ignoreOf({ quest: { id }, stage }: Row, shown: number): Node {
+    if (stage === "claimed" || stage === "expired") return { type: "stack", width: 28, flexShrink: 0, children: [] };
+    const ignored = stage === "ignored";
+    return {
+        type: "row", padding: 6, radius: 6, flexShrink: 0, action: `${ignored ? "unignore" : "ignore"}:${id}`,
+        children: [{ type: "icon", icon: ignored ? "icons/Eye.svg" : "icons/EyeSlash.svg", size: 16, color: fade(MUTED, shown) }],
+    };
+}
+
 function rowOf(row: Row, index: number, view: View): Node {
     const { quest, stage, status } = row;
     const eased = 1 - (1 - Math.max(0, Math.min(1, (view.age - Math.min(index, 9) * STAGGER) / FADE))) ** 3;
@@ -130,8 +140,14 @@ function rowOf(row: Row, index: number, view: View): Node {
             },
             { type: "row", minWidth: 84, justify: "end", flexShrink: 0, children: [actionOf(row, view)] },
             {
-                type: "row", padding: 6, radius: 6, flexShrink: 0, action: `open:${quest.id}`,
-                children: [{ type: "icon", icon: "icons/LinkExternalSmall.svg", size: 16, color: fade(MUTED, shown) }],
+                type: "row", gap: 0, flexShrink: 0,
+                children: [
+                    ignoreOf(row, shown),
+                    {
+                        type: "row", padding: 6, radius: 6, flexShrink: 0, action: `open:${quest.id}`,
+                        children: [{ type: "icon", icon: "icons/LinkExternalSmall.svg", size: 16, color: fade(MUTED, shown) }],
+                    },
+                ],
             },
         ],
     };
