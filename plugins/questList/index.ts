@@ -8,7 +8,7 @@ import { openExternal, showToast } from "@utils/native";
 import definePlugin, { OptionType } from "@utils/types";
 
 import { check, completionOf, connect, isRunning, percentRunning, start, stop } from "./completion";
-import { buildRows, countAvailable, detailOf, Filter, openQuests, parseQuests, percentOf, Quest, Row, tileUrls, titleOf, UserStatus } from "./quests";
+import { buildRows, claimsDirectly, countAvailable, detailOf, EVERY_PLATFORM, Filter, openQuests, parseQuests, percentOf, Quest, Row, tileUrls, titleOf, UserStatus } from "./quests";
 import { bodyOf, footerOf, REVEAL, View } from "./view";
 
 const BUTTON = "questlist-button";
@@ -16,7 +16,7 @@ const FRAME = 33;
 const POLL = 30 * 60_000;
 /** Discord is not signed in yet when plugins start, so the first ones follow quickly. */
 const RETRIES = [2_000, 3_000, 5_000, 10_000, 30_000, 60_000, 5 * 60_000];
-/** What Discord's own Quests page sends as the place a quest was accepted from. */
+/** What Discord's own Quests page sends as the place a quest was accepted or its reward claimed from. */
 const QUESTS_PAGE = 11;
 /** How long Phoenix takes at most to close a window it was asked to close. One opened sooner would go with it. */
 const CLOSING = 150;
@@ -42,6 +42,11 @@ const settings = definePluginSettings({
         default: true,
         onChange: () => refreshView(),
     },
+    claimInList: {
+        type: OptionType.BOOLEAN,
+        description: "Claim rewards right in the list instead of on Discord's Quests page. Still being tested.",
+        default: false,
+    },
 });
 
 let quests: Quest[] | undefined;
@@ -62,7 +67,7 @@ let retry: number | undefined;
 let attempt = 0;
 let timers: number[] = [];
 let disconnect: (() => void) | undefined;
-const accepting = new Set<string>();
+const asking = new Set<string>();
 const bars = new Map<string, number>();
 /** Which of a quest's image addresses Discord serves, null while that is looked up or when none answered. */
 let tileAddress: number | null | undefined;
@@ -96,7 +101,7 @@ function percentNow(row: Row): number {
 }
 
 function view(): View {
-    return { quests, error, filter: filter(), refreshing: !!loading, accepting, age: Date.now() - shownAt, bars, completionOf, percentOf: percentNow, height: viewport()?.height ?? 720, tileOf };
+    return { quests, error, filter: filter(), refreshing: !!loading, asking, age: Date.now() - shownAt, bars, completionOf, percentOf: percentNow, height: viewport()?.height ?? 720, tileOf };
 }
 
 function draw() {
@@ -204,8 +209,8 @@ async function enroll(id: string) {
 
 /** Accepts a quest and, with `complete`, has Questify complete it. */
 async function accept(id: string, complete: boolean) {
-    if (accepting.has(id)) return;
-    accepting.add(id);
+    if (asking.has(id)) return;
+    asking.add(id);
     draw();
     try {
         const find = () => quests?.find(quest => quest.id === id);
@@ -216,7 +221,38 @@ async function accept(id: string, complete: boolean) {
     } catch (err: any) {
         showToast?.(String(err?.message ?? err), "danger");
     } finally {
-        accepting.delete(id);
+        asking.delete(id);
+        draw();
+    }
+}
+
+/**
+ * Claims a reward, once for each click and never on its own. Whatever Discord does not give here is left to its own
+ * page: a CAPTCHA that was closed, a code, a platform to choose or a refusal.
+ */
+async function claim(id: string) {
+    const quest = quests?.find(quest => quest.id === id);
+    if (!quest || asking.has(id) || quest.user_status?.claimed_at) return;
+    if (!settings.store.claimInList || !claimsDirectly(quest)) return openQuestsPage(id);
+    asking.add(id);
+    draw();
+    try {
+        const { body } = await RestAPI.post({
+            url: `/quests/${id}/claim-reward`,
+            body: { platform: EVERY_PLATFORM, location: QUESTS_PAGE },
+        });
+        // Discord can answer 200 and still name what went wrong.
+        if (!body?.claimed_at) throw new Error(body?.errors?.[0]?.message ?? "no reward in the answer");
+        setStatus(id, { claimed_at: body.claimed_at });
+        showToast?.("Reward claimed.", "success");
+    } catch (err: any) {
+        log.warn(`Could not claim quest ${id}: ${err?.message ?? err} ${JSON.stringify({ code: err?.body?.code, message: err?.body?.message })}`);
+        openQuestsPage(id);
+        showToast?.("Discord did not give the reward in the list. Claim it here on the Quests page.", "danger");
+        // It may have been given even though the answer got lost.
+        void load();
+    } finally {
+        asking.delete(id);
         draw();
     }
 }
@@ -271,6 +307,7 @@ function onAction(action: string, value = "") {
         animate();
     } else if (name === "home") openQuestsPage();
     else if (name === "open") openQuestsPage(id);
+    else if (name === "claim") void claim(id);
     else if (name === "accept") void accept(id, false);
     else if (name === "start") void accept(id, true);
     else if (name === "stop") stop(id);

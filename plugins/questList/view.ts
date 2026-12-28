@@ -25,7 +25,8 @@ export interface View {
     error: string | undefined;
     filter: Filter;
     refreshing: boolean;
-    accepting: ReadonlySet<string>;
+    /** Quests Discord was asked to accept or to give the reward of, until it answers. */
+    asking: ReadonlySet<string>;
     /** Milliseconds since the rows were first shown. */
     age: number;
     /** The filled part of each bar as it is drawn now, in percent. */
@@ -77,18 +78,21 @@ function actionOf({ quest, stage }: Row, view: View): Node {
     const { id } = quest;
     const label = LABELS[stage];
     if (label) return { type: "badge", text: label, color: ACCENTS[stage], bg: fade(ACCENTS[stage], 0.16) };
+    const asked = view.asking.has(id);
     if (stage === "claimable") {
-        return { type: "button", id: `action-${id}`, label: "Claim", icon: "icons/Gift.svg", variant: "positive", size: "small", action: `open:${id}` };
+        return {
+            type: "button", id: `action-${id}`, label: asked ? "Claiming…" : "Claim", icon: "icons/Gift.svg",
+            variant: "positive", size: "small", disabled: asked, action: `claim:${id}`,
+        };
     }
-    const starting = view.accepting.has(id);
     const completion = view.completionOf(quest);
-    if (completion) return completionButton(id, completion, starting);
+    if (completion) return completionButton(id, completion, asked);
     if (stage === "progress") {
         return { type: "button", id: `action-${id}`, label: "Continue", variant: "secondary", size: "small", action: `open:${id}` };
     }
     return {
-        type: "button", id: `action-${id}`, label: starting ? "Accepting…" : "Accept",
-        variant: "primary", size: "small", disabled: starting, action: `accept:${id}`,
+        type: "button", id: `action-${id}`, label: asked ? "Accepting…" : "Accept",
+        variant: "primary", size: "small", disabled: asked, action: `accept:${id}`,
     };
 }
 

@@ -25,7 +25,9 @@ export interface Quest {
         task_config_v2?: { tasks?: Record<string, { type?: string; target?: number; }>; };
         rewards_config?: {
             rewards_expire_at?: string;
-            rewards?: { messages?: { name?: string; }; orb_quantity?: number; premium_orb_quantity?: number | null; }[];
+            assignment_method?: number;
+            platforms?: number[];
+            rewards?: { type?: number; messages?: { name?: string; }; orb_quantity?: number; premium_orb_quantity?: number | null; }[];
         };
     };
     user_status?: UserStatus | null;
@@ -60,6 +62,12 @@ const COLORS: Record<Status, { key: string; color: number; }> = {
 };
 const ORDER: Status[] = ["UNCLAIMED", "CLAIMED", "IGNORED", "EXPIRED"];
 const STAGES: Stage[] = ["claimable", "progress", "new", "claimed", "ignored", "expired"];
+
+/** Collectibles, Orbs and days of Nitro go straight to the account. A code or a gift inside a game does not. */
+const DIRECT_REWARDS = [3, 4, 5];
+const TIERED = 2;
+/** The platform of a reward that is the same everywhere, so there is none to choose. */
+export const EVERY_PLATFORM = 0;
 
 const VIDEO_TASKS = ["WATCH_VIDEO", "WATCH_VIDEO_ON_MOBILE"];
 const TASK_LABELS: Record<string, string> = {
@@ -148,6 +156,14 @@ export function buildRows(quests: Quest[], filter: Filter): Row[] {
             ? time(b.quest.user_status?.claimed_at) - time(a.quest.user_status?.claimed_at)
             : (time(a.quest.config.expires_at) - time(b.quest.config.expires_at)) * (a.stage === "expired" ? -1 : 1)),
     );
+}
+
+/** Whether the reward needs nothing but a click, no code to show and no platform to choose. */
+export function claimsDirectly({ config: { rewards_config } }: Quest): boolean {
+    const { rewards = [], platforms = [], assignment_method } = rewards_config ?? {};
+    return rewards.length > 0 && assignment_method !== TIERED
+        && rewards.every(({ type }) => DIRECT_REWARDS.includes(type!))
+        && platforms.every(platform => platform === EVERY_PLATFORM);
 }
 
 /** Quests that are neither completed nor expired. */

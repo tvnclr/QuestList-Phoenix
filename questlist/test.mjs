@@ -34,18 +34,18 @@ export const QUESTS = [
     quest("7", "Ignored Game", null),
 ];
 
-export function start({ quests = QUESTS, get, questify, native = true, open } = {}) {
+export function start({ quests = QUESTS, get, post, questify, native = true, open, settings } = {}) {
     const app = { modal: undefined, closes: 0, button: undefined, calls: [], opened: [], toasts: [], timers: new Set() };
     const Settings = { plugins: { Questify: questify } };
     const equicord = {
         OptionType: { BOOLEAN: "boolean" },
         definePlugin: plugin => app.plugin = plugin,
-        definePluginSettings: def => ({ def, store: Object.fromEntries(Object.entries(def).map(([key, option]) => [key, option.default])) }),
+        definePluginSettings: def => ({ def, store: Object.fromEntries(Object.entries(def).map(([key, option]) => [key, settings?.[key] ?? option.default])) }),
         Settings,
         SettingsStore: { addPrefixChangeListener() { }, removePrefixChangeListener() { } },
         RestAPI: {
             get: get ?? (async () => ({ body: { quests: structuredClone(quests) } })),
-            post: async request => (app.calls.push(request), { body: { quest_id: "4", enrolled_at: at(0) } }),
+            post: async request => (app.calls.push(request), post ? post(request) : { body: { quest_id: "4", enrolled_at: at(0) } }),
         },
         stores: { me: () => ({ premium_type: 0 }) },
         log: { info() { }, warn() { }, error() { } },
@@ -201,6 +201,65 @@ test("Claim opens the quest on Discord's page and asks Discord for nothing", asy
     app.plugin.gateway.QUESTS_USER_STATUS_UPDATE({ user_status: { quest_id: "8", claimed_at: at(0) } });
     assert.equal(app.button.questList, "");
     app.stop();
+});
+
+async function claimInList(options) {
+    const pages = [];
+    const app = await openList({ settings: { claimInList: true }, open: id => (pages.push(id), true), ...options });
+    app.modal.onAction(claimButton(app).action);
+    return { app, pages };
+}
+
+test("with the option on, Claim gets the reward in the list with one request", async () => {
+    let answer;
+    const { app, pages } = await claimInList({ post: () => new Promise(resolve => answer = resolve) });
+    app.modal.onAction("claim:8");
+    await settle();
+    assert.equal(claimButton(app).label, "Claiming…");
+    assert(claimButton(app).disabled);
+    assert.deepEqual(structuredClone(app.calls), [{ url: "/quests/8/claim-reward", body: { platform: 0, location: 11 } }]);
+    answer({ body: { claimed_at: at(0), entitlements: [], errors: [] } });
+    await settle();
+    assert(all(app, "badge").some(badge => badge.text === "Claimed"));
+    assert.equal(app.button.questList, "");
+    app.modal.onAction("claim:8");
+    await settle();
+    assert.equal(app.calls.length, 1);
+    assert.deepEqual(pages, []);
+    app.stop();
+});
+
+test("a claim Discord refuses is asked for once and left to its page", async () => {
+    const refusal = (status, body) => async () => { throw Object.assign(new Error(`request failed with status ${status}`), { status, body }); };
+    const answers = [
+        refusal(403, { code: 10008, message: "Unknown Message" }),
+        refusal(400, { captcha_key: ["captcha-required"], captcha_sitekey: "key" }),
+        async () => { throw new Error("connection lost"); },
+        async () => ({ body: { claimed_at: null, entitlements: [], errors: [{ code: 1, message: "Out of rewards" }] } }),
+    ];
+    for (const post of answers) {
+        const { app, pages } = await claimInList({ post });
+        await new Promise(resolve => setTimeout(resolve, 200));
+        assert.equal(app.calls.length, 1);
+        assert.deepEqual(pages, ["8"]);
+        assert.equal(app.toasts.length, 1);
+        assert.equal(app.button.questList, "1");
+        app.button.onClick();
+        await settle();
+        assert.equal(claimButton(app).label, "Claim");
+        app.stop();
+    }
+});
+
+test("a code or a platform to choose goes to Discord's page even with the option on", async () => {
+    const platforms = DONE();
+    platforms.config.rewards_config.platforms = [0, 1];
+    for (const one of [DONE({ type: 1 }), platforms, DONE({ type: undefined })]) {
+        const { app, pages } = await claimInList({ quests: [one] });
+        await settle();
+        assert.deepEqual([app.calls, pages], [[], ["8"]]);
+        app.stop();
+    }
 });
 
 test("the Quests page opens inside Discord, and by a link that says so when it cannot", async () => {
