@@ -18,6 +18,10 @@ const POLL = 30 * 60_000;
 const RETRIES = [2_000, 3_000, 5_000, 10_000, 30_000, 60_000, 5 * 60_000];
 /** What Discord's own Quests page sends as the place a quest was accepted from. */
 const QUESTS_PAGE = 11;
+/** How long Phoenix takes at most to close a window it was asked to close. One opened sooner would go with it. */
+const CLOSING = 150;
+/** And to draw one. A click on the button until then is the second of a double click. */
+const DRAWING = 150;
 
 const settings = definePluginSettings({
     useQuestifyColors: {
@@ -44,6 +48,11 @@ let quests: Quest[] | undefined;
 let error: string | undefined;
 let loading: Promise<void> | undefined;
 let modal: Equicord.CustomModalHandle | undefined;
+/** How often the list was opened, when that was last, and when it was last closed from here. */
+let opens = 0;
+let openedAt = 0;
+let closedAt = 0;
+let reopening: number | undefined;
 let removeButton: (() => void) | undefined;
 let search = "";
 let shownCount = 0;
@@ -230,10 +239,19 @@ function closed() {
     animation = undefined;
 }
 
-function openQuestsPage(id?: string) {
+function closeList() {
+    if (!modal) return;
     // Closing it from here does not call onClose.
-    modal?.close();
+    modal.close();
     closed();
+    closedAt = Date.now();
+}
+
+function openQuestsPage(id?: string) {
+    closeList();
+    // Inside Phoenix. The link does the same through a second Discord, which takes seconds to start.
+    if ((equicord.native as any).questListOpen?.(id ?? null)) return;
+    showToast?.("Opening…");
     openExternal?.(`discord://-/quest-home${id ? `#${id}` : ""}`);
 }
 
@@ -259,7 +277,17 @@ function onAction(action: string, value = "") {
 }
 
 function openList() {
-    if (modal) return;
+    if (modal && Date.now() - openedAt < DRAWING) return;
+    // Phoenix takes the list away for a link or a window of its own without telling anyone, so whatever is known about
+    // the last one, a click opens the list.
+    clearTimeout(reopening);
+    const left = closedAt + CLOSING - Date.now();
+    if (left > 0) {
+        reopening = setTimeout(openList, left);
+        return;
+    }
+    const opening = ++opens;
+    openedAt = Date.now();
     search = "";
     shownAt = Date.now();
     bars.clear();
@@ -271,9 +299,13 @@ function openList() {
         body: bodyOf(now),
         footer: footerOf(now),
         onAction,
-        onClose: closed,
+        // Opening the list again closes the last one, and that must not take the new one with it.
+        onClose() {
+            if (opening === opens) closed();
+        },
     });
     if (!opened.native) {
+        closed();
         const lines = buildRows(quests ?? [], filter()).map(row => `${titleOf(row.quest)}: ${detailOf(row)}`);
         showAlert("Quests", lines.join("\n") || "No quests loaded yet.");
         return;
@@ -350,8 +382,8 @@ definePlugin({
         timers.forEach(clearInterval);
         clearTimeout(retry);
         retry = undefined;
-        modal?.close();
-        closed();
+        clearTimeout(reopening);
+        closeList();
         removeButton?.();
         removeButton = undefined;
         quests = undefined;

@@ -1,8 +1,10 @@
 // What this fork changes in Equicord's updater: the repository its builds come from, how often it
 // looks for one, how it downloads one, and the card that stays in Discord until the user restarts or puts it off.
-// Also the button in the server list, drawn to its own layout.
+// Also the button in the server list, drawn to its own layout, and the way to a quest on Discord's Quests page.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::ffi::c_void;
+use std::ops::ControlFlow;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -12,9 +14,13 @@ use crate::api::rest::Response;
 use crate::components::artwork;
 use crate::components::gpui::{Div, Gpui};
 use crate::log;
+use crate::patches::locate::functions_referencing;
 use crate::patches::relaunch;
 use crate::plugin_api::notifications::{self, card};
 use crate::plugin_api::surface_classes;
+use crate::utils::flow::{self, Value as Holds};
+use crate::utils::image::Image;
+use crate::utils::ops::{Op, Target};
 
 pub const REPO: &str = "tvnclr/QuestList-Phoenix";
 pub const REPO_URL: &str = "https://github.com/tvnclr/QuestList-Phoenix";
@@ -172,6 +178,72 @@ pub fn register() {
         crate::bridge::dispatch_event("equicord:questlist", args[0].clone());
         Ok(Value::Null)
     });
+}
+
+static OPEN_LINK: AtomicUsize = AtomicUsize::new(0);
+
+/// Phoenix opens a discord:// link that was clicked outside of it through a function of the link's text and the App.
+/// Of the ones that call the router, it is the one that passes both on as they came, with 0 for a link from outside.
+fn locate_open_link(image: &Image) -> Result<usize, String> {
+    let routers = functions_referencing(image, b"deep link: nothing in the app");
+    let [router] = routers.iter().copied().collect::<Vec<_>>()[..] else {
+        return Err(format!("the link router is not unique ({} matches)", routers.len()));
+    };
+    let passed = [Holds::Argument(0), Holds::Argument(1), Holds::Constant(0), Holds::Argument(2)];
+    let mut opens: Vec<usize> = image
+        .callers(router)
+        .into_iter()
+        .filter_map(|site| image.function_bounds(site))
+        .filter(|&(start, end)| {
+            flow::walk(image, start, end, |insn, state| match insn.op {
+                Op::Call(Target::Direct(target)) if target == router => {
+                    ControlFlow::Break([1, 2, 3, 4].map(|n| state.argument(n)) == passed)
+                }
+                _ => ControlFlow::Continue(()),
+            }) == Some(true)
+        })
+        .map(|(start, _)| start)
+        .collect();
+    opens.sort_unstable();
+    opens.dedup();
+    match opens[..] {
+        [open] => Ok(open),
+        _ => Err(format!("the way in for links is not unique ({} matches)", opens.len())),
+    }
+}
+
+/// `equicord.native.questListOpen(id)` opens Discord's Quests page, at a quest when there is an id. Without it, or when
+/// it returns false, a discord:// link does the same through a second Discord.
+pub fn install(image: &Image) -> String {
+    let open = match locate_open_link(image) {
+        Ok(open) => open,
+        Err(err) => return format!("questlist: {err}"),
+    };
+    OPEN_LINK.store(open, Ordering::Relaxed);
+    crate::plugins::natives::register("questListOpen", |args| {
+        let link = quest_link(&args[0])?;
+        Ok(Value::Bool(notifications::run_on_app(move |app| open_link(app, &link))))
+    });
+    format!("questlist: opens links at {:#x}", open - image.base)
+}
+
+fn quest_link(id: &Value) -> Result<String, String> {
+    match id {
+        Value::Null => Ok("discord://-/quest-home".to_owned()),
+        Value::String(id) if !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()) => {
+            Ok(format!("discord://-/quest-home#{id}"))
+        }
+        _ => Err("questListOpen: argument 1 is not a quest id".to_owned()),
+    }
+}
+
+fn open_link(app: *mut c_void, link: &str) {
+    // SAFETY: the located function takes a &str and the App, and app tasks run on the main thread with the live App.
+    unsafe {
+        let open: extern "C-unwind" fn(*const u8, usize, *mut c_void) =
+            std::mem::transmute(OPEN_LINK.load(Ordering::Relaxed));
+        open(link.as_ptr(), link.len(), app);
+    }
 }
 
 /// An update is installed and waits for a restart.
@@ -453,6 +525,24 @@ mod tests {
         });
         let response = read(&url, SIZE).unwrap();
         assert_eq!((response.status, response.bytes.len()), (200, SIZE));
+    }
+
+    #[test]
+    fn locates_the_way_in_for_links() {
+        let Some((_memory, image)) = crate::utils::image::testing::load("EQUICORD_TEST_PE") else {
+            return;
+        };
+        let open = locate_open_link(&image).unwrap();
+        println!("opens links at {:#x}", open - image.base);
+    }
+
+    #[test]
+    fn only_a_quest_id_becomes_a_link() {
+        assert_eq!(quest_link(&Value::Null).unwrap(), "discord://-/quest-home");
+        assert_eq!(quest_link(&json!("12")).unwrap(), "discord://-/quest-home#12");
+        for wrong in [json!(""), json!("12/../shop"), json!(12)] {
+            assert!(quest_link(&wrong).is_err());
+        }
     }
 
     #[test]

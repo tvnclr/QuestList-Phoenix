@@ -34,8 +34,8 @@ export const QUESTS = [
     quest("7", "Ignored Game", null),
 ];
 
-export function start({ quests = QUESTS, get, questify, native = true } = {}) {
-    const app = { modal: undefined, button: undefined, calls: [], opened: [], toasts: [], timers: new Set() };
+export function start({ quests = QUESTS, get, questify, native = true, open } = {}) {
+    const app = { modal: undefined, closes: 0, button: undefined, calls: [], opened: [], toasts: [], timers: new Set() };
     const Settings = { plugins: { Questify: questify } };
     const equicord = {
         OptionType: { BOOLEAN: "boolean" },
@@ -49,7 +49,7 @@ export function start({ quests = QUESTS, get, questify, native = true } = {}) {
         },
         stores: { me: () => ({ premium_type: 0 }) },
         log: { info() { }, warn() { }, error() { } },
-        native: { openExternal: url => app.opened.push(url), showToast: text => app.toasts.push(text) },
+        native: { openExternal: url => app.opened.push(url), showToast: text => app.toasts.push(text), questListOpen: open },
         ui: {
             serverList: {
                 add: (_, meta) => (app.button = meta, () => app.button = undefined),
@@ -59,8 +59,20 @@ export function start({ quests = QUESTS, get, questify, native = true } = {}) {
             overlay: { viewport: () => ({ width: 1280, height: 720 }), draw() { } },
             modals: {
                 open(options) {
-                    app.modal = { ...options };
-                    return { native, update: next => Object.assign(app.modal, next), close: () => app.modal = undefined };
+                    // Like the loader: the window before it is told, a little later, that it closed.
+                    const before = app.known;
+                    if (before) setTimeout(() => before.onClose(), 5);
+                    const modal = app.known = app.modal = { ...options };
+                    return {
+                        native,
+                        update: next => Object.assign(modal, next),
+                        // Phoenix closes a little later, and takes whatever window is there then.
+                        close() {
+                            if (app.known !== modal) return;
+                            app.closes++;
+                            setTimeout(() => app.known = app.modal = undefined, 5);
+                        },
+                    };
                 },
                 alert: (title, body) => app.alert = body,
                 confirm() { },
@@ -160,9 +172,91 @@ test("a row opens its quest on Discord's Quests page and closes the list", async
     await settle();
     app.modal.onAction("open:6");
     assert.deepEqual(app.opened, ["discord://-/quest-home#6"]);
+    await settle();
     assert.equal(app.modal, undefined);
     app.button.onClick();
+    await new Promise(resolve => setTimeout(resolve, 350));
     assert.equal(app.modal.title, "Quests");
+    app.stop();
+});
+
+const DONE = reward => quest("8", "Done Game", { enrolled_at: at(-HOUR), completed_at: at(-HOUR) }, { reward: { type: 3, messages: { name: "Deco" }, ...reward } });
+const claimButton = app => all(app, "button").find(button => button.id === "action-8");
+async function openList(options) {
+    const app = start({ quests: [DONE(), ...QUESTS.slice(0, 2)], ...options });
+    app.button.onClick();
+    await settle();
+    return app;
+}
+
+test("Claim opens the quest on Discord's page and asks Discord for nothing", async () => {
+    const pages = [];
+    const app = await openList({ open: id => (pages.push(id), true) });
+    assert.equal(claimButton(app).label, "Claim");
+    app.modal.onAction(claimButton(app).action);
+    await settle();
+    assert.deepEqual(app.calls, []);
+    assert.deepEqual(pages, ["8"]);
+    // Claimed there, Discord says so.
+    app.plugin.gateway.QUESTS_USER_STATUS_UPDATE({ user_status: { quest_id: "8", claimed_at: at(0) } });
+    assert.equal(app.button.questList, "");
+    app.stop();
+});
+
+test("the Quests page opens inside Discord, and by a link that says so when it cannot", async () => {
+    const pages = [];
+    const app = await openList({ open: id => (pages.push(id), true) });
+    app.modal.onAction("open:8");
+    await settle();
+    app.button.onContextMenu();
+    app.menu.find(item => item.id === "home").action();
+    assert.deepEqual(pages, ["8", null]);
+    assert.deepEqual([app.opened, app.toasts], [[], []]);
+    app.stop();
+
+    const refused = await openList({ open: () => false });
+    refused.modal.onAction("open:8");
+    assert.deepEqual(refused.toasts, ["Opening…"]);
+    assert.deepEqual(refused.opened, ["discord://-/quest-home#8"]);
+    refused.stop();
+});
+
+test("the button opens the list even after Discord took it away without a word", async () => {
+    const app = await openList();
+    for (let time = 0; time < 3; time++) {
+        await new Promise(resolve => setTimeout(resolve, 450));
+        app.modal = undefined;
+        app.button.onClick();
+        await settle();
+        assert.equal(app.modal?.title, "Quests");
+        // The window that was closed for this one reported by now, and the new one is still the plugin's.
+        app.modal.onAction("search", "claimed game");
+        assert.deepEqual(titles(app), ["Claimed Game"]);
+    }
+    app.stop();
+});
+
+test("a double click opens one list", async () => {
+    const app = start();
+    app.button.onClick();
+    const first = app.modal;
+    app.button.onClick();
+    await settle();
+    assert.equal(app.modal, first);
+    app.stop();
+});
+
+test("a click right after the list closed waits until it is gone", async () => {
+    const app = await openList({ open: () => true });
+    app.modal.onAction("open:8");
+    app.button.onClick();
+    await new Promise(resolve => setTimeout(resolve, 350));
+    assert.equal(app.modal?.title, "Quests");
+    await new Promise(resolve => setTimeout(resolve, 450));
+    app.modal.onClose();
+    app.button.onClick();
+    await settle();
+    assert.equal(app.modal?.title, "Quests");
     app.stop();
 });
 
