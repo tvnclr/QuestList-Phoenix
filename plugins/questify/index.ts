@@ -10,6 +10,8 @@ import { openModal, showAlert } from "@utils/modal";
 import { showToast } from "@utils/native";
 import definePlugin, { OptionType } from "@utils/types";
 
+import { connectQuestList } from "../questList/questify";
+
 const DEFAULT_QUEST_TILE_UNCLAIMED_COLOR = 2842239;
 const DEFAULT_QUEST_TILE_CLAIMED_COLOR = 6105983;
 const DEFAULT_QUEST_TILE_IGNORED_COLOR = 8334124;
@@ -515,7 +517,7 @@ function startNextQueuedQuest(): void {
         return;
     }
     void startAutoComplete(quest).then(failure => {
-        if (failure) startNextQueuedQuest();
+        if (failure && !activeAutoCompletes.has(questId)) startNextQueuedQuest();
     });
 }
 
@@ -1151,6 +1153,7 @@ definePlugin({
         syncQuestButton();
         restartPollTimer();
         cleanups.push(
+            connectQuestList({ activeAutoCompletes, questQueue, questCache, settings, VIDEO_TASKS, PLAY_TASKS, VIDEO_QUEST_LEEWAY, getIgnoredSet, getQuestTasks, canAutoComplete, startAutoComplete, startNextQueuedQuest, stopAutoComplete }),
             addContextMenuItem("quests-entry", {
                 id: "questify-enroll-in-quest",
                 label: "Enroll in Quest",

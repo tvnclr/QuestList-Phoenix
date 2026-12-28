@@ -7,7 +7,8 @@ import { openModal, showAlert } from "@utils/modal";
 import { openExternal, showToast } from "@utils/native";
 import definePlugin, { OptionType } from "@utils/types";
 
-import { buildRows, countAvailable, detailOf, Filter, parseQuests, percentOf, Quest, tileUrls, titleOf, UserStatus } from "./quests";
+import { check, completionOf, connect, isRunning, percentRunning, start, stop } from "./completion";
+import { buildRows, countAvailable, detailOf, Filter, openQuests, parseQuests, percentOf, Quest, Row, tileUrls, titleOf, UserStatus } from "./quests";
 import { bodyOf, footerOf, REVEAL, View } from "./view";
 
 const BUTTON = "questlist-button";
@@ -51,6 +52,7 @@ let animation: number | undefined;
 let retry: number | undefined;
 let attempt = 0;
 let timers: number[] = [];
+let disconnect: (() => void) | undefined;
 const accepting = new Set<string>();
 const bars = new Map<string, number>();
 /** Which of a quest's image addresses Discord serves, null while that is looked up or when none answered. */
@@ -80,8 +82,12 @@ async function findTileAddress(urls: string[]) {
     }
 }
 
+function percentNow(row: Row): number {
+    return percentRunning(row.quest.id) ?? percentOf(row);
+}
+
 function view(): View {
-    return { quests, error, filter: filter(), refreshing: !!loading, accepting, age: Date.now() - shownAt, bars, height: viewport()?.height ?? 720, tileOf };
+    return { quests, error, filter: filter(), refreshing: !!loading, accepting, age: Date.now() - shownAt, bars, completionOf, percentOf: percentNow, height: viewport()?.height ?? 720, tileOf };
 }
 
 function draw() {
@@ -95,7 +101,7 @@ function moveBars(): boolean {
     let moving = false;
     for (const row of buildRows(quests ?? [], filter())) {
         if (row.stage !== "progress") continue;
-        const target = percentOf(row);
+        const target = percentNow(row);
         const left = target - (bars.get(row.quest.id) ?? 0);
         const settled = Math.abs(left) < 0.4;
         bars.set(row.quest.id, settled ? target : target - left * 0.82);
@@ -135,8 +141,18 @@ function updateButton() {
 function load(): Promise<void> {
     return loading ??= fetchQuests().finally(() => {
         loading = undefined;
+        askQuestify();
         refreshView();
     });
+}
+
+function askQuestify() {
+    check(openQuests(quests ?? []));
+}
+
+function questifyChanged() {
+    askQuestify();
+    refreshView();
 }
 
 async function fetchQuests() {
@@ -163,27 +179,49 @@ function setStatus(id: string, status: UserStatus) {
     const quest = quests?.find(quest => quest.id === id);
     if (!quest) return void load();
     quest.user_status = { ...quest.user_status, ...status };
-    refreshView();
+    questifyChanged();
 }
 
-async function accept(id: string) {
+async function enroll(id: string) {
+    const { body } = await RestAPI.post({
+        url: `/quests/${id}/enroll`,
+        body: { location: QUESTS_PAGE, is_targeted: false, metadata_raw: null },
+    }).catch(err => {
+        log.warn(`Could not accept quest ${id}: ${err}`);
+        throw new Error("Discord did not accept the quest. Try it on the Quests page.");
+    });
+    setStatus(id, { enrolled_at: new Date().toISOString(), ...body?.user_status ?? body });
+}
+
+/** Accepts a quest and, with `complete`, has Questify complete it. */
+async function accept(id: string, complete: boolean) {
     if (accepting.has(id)) return;
     accepting.add(id);
     draw();
     try {
-        const { body } = await RestAPI.post({
-            url: `/quests/${id}/enroll`,
-            body: { location: QUESTS_PAGE, is_targeted: false, metadata_raw: null },
-        });
-        setStatus(id, { enrolled_at: new Date().toISOString(), ...body?.user_status ?? body });
-        showToast?.("Quest accepted.", "success");
-    } catch (err) {
-        log.warn(`Could not accept quest ${id}: ${err}`);
-        showToast?.("Discord did not accept the quest. Try it on the Quests page.", "danger");
+        const find = () => quests?.find(quest => quest.id === id);
+        if (!find()?.user_status?.enrolled_at) await enroll(id);
+        const quest = find();
+        if (!complete) showToast?.("Quest accepted.", "success");
+        else if (quest) await start(quest);
+    } catch (err: any) {
+        showToast?.(String(err?.message ?? err), "danger");
     } finally {
         accepting.delete(id);
         draw();
     }
+}
+
+/** Questify stopped or finished a quest. Its last report may be newer than what Discord told us. */
+function ended(id: string, type: string, progress: number) {
+    const quest = quests?.find(quest => quest.id === id);
+    if (quest) {
+        const known = quest.user_status?.progress?.[type];
+        const value = Math.max(progress, known?.value ?? 0);
+        quest.user_status = { ...quest.user_status, progress: { ...quest.user_status?.progress, [type]: { ...known, value } } };
+    }
+    askQuestify();
+    void load();
 }
 
 function closed() {
@@ -215,7 +253,9 @@ function onAction(action: string, value = "") {
         animate();
     } else if (name === "home") openQuestsPage();
     else if (name === "open") openQuestsPage(id);
-    else if (name === "accept") void accept(id);
+    else if (name === "accept") void accept(id, false);
+    else if (name === "start") void accept(id, true);
+    else if (name === "stop") stop(id);
 }
 
 function openList() {
@@ -288,17 +328,25 @@ definePlugin({
             onClick: openList,
             onContextMenu: () => void openServerListElementMenu(BUTTON, menu),
         });
-        SettingsStore.addPrefixChangeListener("plugins.Questify", refreshView);
+        SettingsStore.addPrefixChangeListener("plugins.Questify", questifyChanged);
+        disconnect = connect(askQuestify, refreshView, ended);
         void load();
         timers = [
             setInterval(() => void load(), POLL),
             // Quests expire and the times in the list move on without an event.
             setInterval(refreshView, 60_000),
+            // The time left of what Questify is completing.
+            setInterval(() => {
+                if (!modal || !isRunning()) return;
+                draw();
+                animate();
+            }, 1000),
         ];
     },
 
     stop() {
-        SettingsStore.removePrefixChangeListener("plugins.Questify", refreshView);
+        SettingsStore.removePrefixChangeListener("plugins.Questify", questifyChanged);
+        disconnect?.();
         timers.forEach(clearInterval);
         clearTimeout(retry);
         retry = undefined;

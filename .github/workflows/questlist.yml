@@ -120,8 +120,8 @@ jobs:
             - name: Bundle plugins
               run: pnpm --dir plugins run bundle
 
-            - name: Test the plugin
-              run: node --test --test-force-exit questlist/test.mjs
+            - name: Test the plugin and its link to Questify
+              run: node --test --test-force-exit questlist/test.mjs questlist/questify.test.mjs
 
             - name: Test the loader
               shell: bash

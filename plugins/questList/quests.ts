@@ -150,6 +150,11 @@ export function buildRows(quests: Quest[], filter: Filter): Row[] {
     );
 }
 
+/** Quests that are neither completed nor expired. */
+export function openQuests(quests: Quest[]): Quest[] {
+    return quests.filter(({ config, user_status }) => !user_status?.completed_at && !user_status?.claimed_at && time(config.expires_at) > Date.now());
+}
+
 /** Quests that can still be done or claimed. */
 export function countAvailable(quests: Quest[], active: boolean): number {
     const ignored = ignoredIds(active);
@@ -199,7 +204,7 @@ export function titleOf({ config }: Quest): string {
     return title.length > 48 ? `${title.slice(0, 47).trimEnd()}…` : title;
 }
 
-export function detailOf(row: Row): string {
+export function detailOf(row: Row, percent = percentOf(row)): string {
     const { quest: { config, user_status }, stage } = row;
     const task = taskOf(row.quest);
     const parts: string[] = [];
@@ -216,7 +221,7 @@ export function detailOf(row: Row): string {
         parts.push(`completed ${shortDate(user_status?.completed_at)}`);
         if (claimBy) parts.push(`reward ${time(claimBy) < Date.now() ? "expired" : "expires"} ${relative(claimBy)}`);
     } else {
-        if (stage === "progress") parts.push(`${percentOf(row)}%`);
+        if (stage === "progress") parts.push(`${Math.floor(percent)}%`);
         parts.push(`ends ${relative(config.expires_at)}`);
     }
     return parts.join(" · ");

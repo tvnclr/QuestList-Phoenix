@@ -166,6 +166,14 @@ pub fn watch(check: fn(), failed: fn() -> bool) {
     });
 }
 
+/// `equicord.native.questList(message)` hands a message to every plugin, for QuestList and Questify to talk.
+pub fn register() {
+    crate::plugins::natives::register("questList", |args| {
+        crate::bridge::dispatch_event("equicord:questlist", args[0].clone());
+        Ok(Value::Null)
+    });
+}
+
 /// An update is installed and waits for a restart.
 pub fn updated() {
     show(Offer::Restart);

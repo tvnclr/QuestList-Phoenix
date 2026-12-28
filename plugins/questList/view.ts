@@ -1,4 +1,5 @@
-import { buildRows, colorOf, detailOf, Filter, percentOf, Quest, rewardOf, Row, Stage, titleOf } from "./quests";
+import { Completion } from "./completion";
+import { buildRows, colorOf, detailOf, Filter, Quest, rewardOf, Row, Stage, titleOf } from "./quests";
 
 const TEXT = "#f5f5f5";
 const MUTED = "#a5a7b0";
@@ -29,6 +30,9 @@ export interface View {
     age: number;
     /** The filled part of each bar as it is drawn now, in percent. */
     bars: ReadonlyMap<string, number>;
+    /** Missing for a quest Questify does not complete. */
+    completionOf(quest: Quest): Completion | undefined;
+    percentOf(row: Row): number;
     /** Of the window. */
     height: number;
     tileOf(quest: Quest): string | undefined;
@@ -50,19 +54,41 @@ function bar(percent: number, color: string, shown: number): Node {
     };
 }
 
-function actionOf({ quest: { id }, stage }: Row, view: View): Node {
+/** Phoenix has no yellow button. The outer row lights up under the mouse, around the yellow one. */
+function runningButton(id: string, text: string): Node {
+    return {
+        type: "row", padding: 2, radius: 10, flexShrink: 0, action: `stop:${id}`,
+        children: [{
+            type: "row", height: 32, paddingX: 12, radius: 8, justify: "center", background: "#f0b232",
+            children: [{ type: "text", text, size: 14, weight: 600, color: "#1e1f22" }],
+        }],
+    };
+}
+
+function completionButton(id: string, { text, action, look }: Completion, starting: boolean): Node {
+    if (look === "running") return runningButton(id, text);
+    return {
+        type: "button", id: `action-${id}`, label: starting ? "Starting…" : text, size: "small",
+        variant: look === "queued" ? "secondary" : "primary", disabled: starting, action: `${action}:${id}`,
+    };
+}
+
+function actionOf({ quest, stage }: Row, view: View): Node {
+    const { id } = quest;
     const label = LABELS[stage];
     if (label) return { type: "badge", text: label, color: ACCENTS[stage], bg: fade(ACCENTS[stage], 0.16) };
     if (stage === "claimable") {
         return { type: "button", id: `action-${id}`, label: "Claim", icon: "icons/Gift.svg", variant: "positive", size: "small", action: `open:${id}` };
     }
+    const starting = view.accepting.has(id);
+    const completion = view.completionOf(quest);
+    if (completion) return completionButton(id, completion, starting);
     if (stage === "progress") {
         return { type: "button", id: `action-${id}`, label: "Continue", variant: "secondary", size: "small", action: `open:${id}` };
     }
-    const accepting = view.accepting.has(id);
     return {
-        type: "button", id: `action-${id}`, label: accepting ? "Accepting…" : "Accept",
-        variant: "primary", size: "small", disabled: accepting, action: `accept:${id}`,
+        type: "button", id: `action-${id}`, label: starting ? "Accepting…" : "Accept",
+        variant: "primary", size: "small", disabled: starting, action: `accept:${id}`,
     };
 }
 
@@ -88,7 +114,7 @@ function rowOf(row: Row, index: number, view: View): Node {
                 type: "stack", gap: 2, flexGrow: 1,
                 children: [
                     { type: "text", text: titleOf(quest), size: 15, weight: 600, color: fade(TEXT, shown) },
-                    { type: "text", text: detailOf(row), size: 12, color: fade(MUTED, shown) },
+                    { type: "text", text: detailOf(row, view.percentOf(row)), size: 12, color: fade(MUTED, shown) },
                 ],
             },
             {
@@ -108,7 +134,7 @@ function rowOf(row: Row, index: number, view: View): Node {
     return {
         type: "stack", gap: 10, paddingX: 12, paddingY: 10, radius: 10, flexShrink: 0,
         background: fade(tint, (color === null ? 0.05 : 0.34) * shown),
-        children: stage === "progress" ? [line, bar(view.bars.get(quest.id) ?? percentOf(row), ACCENTS.progress, shown)] : [line],
+        children: stage === "progress" ? [line, bar(view.bars.get(quest.id) ?? view.percentOf(row), ACCENTS.progress, shown)] : [line],
     };
 }
 
