@@ -18,6 +18,7 @@ enum Problem
     EquicordOut,
     OfficialBuild,
     PluginOff,
+    NotSwitched,
 }
 
 sealed record Snapshot(
@@ -44,6 +45,7 @@ sealed record Snapshot(
             : injection != InjectionState.Equicord ? Problem.EquicordOut
             : !build.IsQuestList ? Problem.OfficialBuild
             : !questList ? Problem.PluginOff
+            : Phoenix.OlderIsChosen(phoenix) ? Problem.NotSwitched
             : Problem.None;
 
         return new Snapshot(phoenix, phoenix != null && Phoenix.IsRunning(phoenix), injection, build, questList, questify, problem);

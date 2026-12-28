@@ -51,6 +51,8 @@ sealed class Operation
     public List<Step> Steps { get; }
     public double Progress { get; private set; }
     public string? Error { get; private set; }
+    // Everything went through, but Discord still opens the older client.
+    public bool NeedsSwitch { get; set; }
     public event Action? Changed;
 
     public void Report(double stepFraction, Step step)
@@ -132,41 +134,54 @@ static class Operations
         return Task.CompletedTask;
     });
 
-    static Step StartStep(Func<bool> shouldStart) => new(Strings.T("step_start"), s =>
+    // While the older client is the chosen one and runs, Phoenix hands every launch over to it and closes. The older client
+    // is never closed from here: "Switch to Phoenix" inside it does that and opens Phoenix.
+    static Step StartStep(Func<bool> shouldStart, Func<bool> wasRunning) => new(Strings.T("step_start"), async s =>
     {
         if (!shouldStart())
         {
             s.State = StepState.Skipped;
-            return Task.CompletedTask;
+            return;
         }
-        Phoenix.Start(RequirePhoenix());
-        return Task.CompletedTask;
+        var p = RequirePhoenix();
+        if (!Phoenix.OlderIsChosen(p) || (wasRunning() && !Phoenix.OlderIsRunning(p)))
+        {
+            Phoenix.Start(p);
+            if (await Phoenix.StaysOpenAsync(p).ConfigureAwait(false)) return;
+            Log.Write("Discord Phoenix closed by itself");
+            if (!Phoenix.OlderIsChosen(p)) throw new IOException(Strings.T("err_closed"));
+        }
+        Log.Write("Discord still opens the older client");
+        s.State = StepState.Skipped;
+        s.Owner!.NeedsSwitch = true;
     });
 
     public static Operation Repair(bool install, bool? questify, bool start)
     {
         var changes = new Dictionary<string, bool> { ["QuestList"] = true };
         if (questify != null) changes["Questify"] = questify.Value;
+        var wasRunning = false;
         return new Operation(
             Strings.T(install ? "op_install" : "op_repair"),
             Strings.T(install ? "activity_installed" : "activity_repaired"),
             new List<Step>
             {
                 DownloadStep(),
-                CloseStep(_ => { }),
+                CloseStep(r => wasRunning = r),
                 BackupStep(install ? "install" : "repair"),
                 InjectStep(),
                 PluginsStep(Strings.T("step_plugins"), changes),
-                StartStep(() => start),
+                StartStep(() => start, () => wasRunning),
             });
     }
 
     public static Operation Install(bool questify, string? tag, bool start)
     {
+        var wasRunning = false;
         var steps = new List<Step>
         {
             DownloadStep(tag),
-            CloseStep(_ => { }),
+            CloseStep(r => wasRunning = r),
             BackupStep("install"),
             InjectStep(),
             PluginsStep(Strings.T("step_plugins"), new Dictionary<string, bool> { ["QuestList"] = true, ["Questify"] = questify }),
@@ -176,7 +191,7 @@ static class Operations
                 return Task.CompletedTask;
             }),
         };
-        if (start) steps.Add(StartStep(() => true));
+        if (start) steps.Add(StartStep(() => true, () => wasRunning));
         return new Operation(Strings.T("op_install"), Strings.T("activity_installed"), steps);
     }
 
@@ -185,9 +200,10 @@ static class Operations
         // Without Phoenix there is nothing to take out, and QuestList Phoenix Repair can still leave.
         if (Phoenix.Find() == null)
             return new Operation(Strings.T("op_uninstall"), Strings.T("activity_uninstalled"), new List<Step> { BackupStep("uninstall") });
+        var wasRunning = false;
         var steps = new List<Step>
         {
-            CloseStep(_ => { }),
+            CloseStep(r => wasRunning = r),
             BackupStep("uninstall"),
             new(Strings.T("step_unpatch"), s =>
             {
@@ -196,7 +212,7 @@ static class Operations
                 else Injector.Uninstall(p);
                 return Task.CompletedTask;
             }),
-            StartStep(() => start),
+            StartStep(() => start, () => wasRunning),
         };
         if (!File.Exists(Paths.InjectorExe)) steps.Insert(0, DownloadStep());
         return new Operation(Strings.T("op_uninstall"), Strings.T("activity_uninstalled"), steps);
@@ -209,7 +225,7 @@ static class Operations
         {
             CloseStep(r => wasRunning = r),
             PluginsStep(Strings.T("step_questify"), new Dictionary<string, bool> { ["Questify"] = enabled }),
-            StartStep(() => wasRunning),
+            StartStep(() => wasRunning, () => wasRunning),
         });
     }
 
@@ -226,7 +242,7 @@ static class Operations
                 s.Detail = backup.When.ToString("dd/MM/yyyy HH:mm");
                 return Task.CompletedTask;
             }),
-            StartStep(() => wasRunning),
+            StartStep(() => wasRunning, () => wasRunning),
         });
     }
 }

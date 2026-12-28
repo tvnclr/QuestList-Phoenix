@@ -79,7 +79,7 @@
                         </DockPanel>
                     </Grid>
 
-                    <StackPanel x:Name="ProgressPage" Visibility="Collapsed" Margin="0,16,0,0">
+                    <StackPanel x:Name="ProgressPage" Visibility="Collapsed" Margin="0,4,0,0">
                         <DockPanel>
                             <Image DockPanel.Dock="Left" Source="pack://application:,,,/Assets/symbol.png" Width="56" Height="56" RenderOptions.BitmapScalingMode="HighQuality" />
                             <StackPanel Margin="16,0,0,0" VerticalAlignment="Center">
@@ -87,7 +87,7 @@
                                 <TextBlock x:Name="ProgressSub" Style="{StaticResource Cap}" />
                             </StackPanel>
                         </DockPanel>
-                        <Grid Margin="0,16,0,16">
+                        <Grid Margin="0,12,0,12">
                             <Border x:Name="ProgressTrack" Height="6" CornerRadius="3" Background="{StaticResource Elevated}" />
                             <Border x:Name="ProgressFill" Height="6" CornerRadius="3" Background="{StaticResource Accent}" HorizontalAlignment="Left" Width="0" />
                         </Grid>

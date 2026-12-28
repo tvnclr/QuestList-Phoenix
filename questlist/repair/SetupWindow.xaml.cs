@@ -10,6 +10,7 @@ using System.IO;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Navigation;
+using System.Windows.Threading;
 using QuestListRepair.Core;
 
 namespace QuestListRepair;
@@ -18,6 +19,8 @@ public partial class SetupWindow : Window
 {
     bool busy;
     bool succeeded;
+    bool switching;
+    readonly DispatcherTimer watch = new() { Interval = TimeSpan.FromSeconds(1) };
 
     public SetupWindow()
     {
@@ -37,6 +40,7 @@ public partial class SetupWindow : Window
 
         Loaded += (_, _) => Ui.AnimateOrbs(Orb1Move, Orb1Scale, Orb2Move, Orb2Scale);
         Closing += (_, e) => e.Cancel = busy;
+        watch.Tick += Watch_Tick;
     }
 
     void ShowPage(FrameworkElement page) => Ui.ShowPage(Pages, page);
@@ -46,7 +50,7 @@ public partial class SetupWindow : Window
         busy = true;
         CloseButton.IsEnabled = false;
         ShowPage(ProgressPage);
-        var operation = Operations.Install(QuestifySwitch.IsChecked == true, null, false);
+        var operation = Operations.Install(QuestifySwitch.IsChecked == true, null, true);
         void OnChanged() => Dispatcher.BeginInvoke(new Action(() => Render(operation)));
         operation.Changed += OnChanged;
         Render(operation);
@@ -64,12 +68,34 @@ public partial class SetupWindow : Window
         Render(operation);
 
         succeeded = ok;
+        switching = ok && operation.NeedsSwitch;
+        ShowResult(operation.Error);
+        if (switching) watch.Start();
+    }
+
+    // The steps to switch stay on screen while someone follows them, and it is ready once Phoenix is the one that is open.
+    async void Watch_Tick(object? sender, EventArgs e)
+    {
+        watch.Stop();
+        var ready = await Task.Run(async () => Phoenix.Find() is { } p && !Phoenix.OlderIsChosen(p) && Phoenix.IsRunning(p) && await Phoenix.StaysOpenAsync(p));
+        if (!ready)
+        {
+            watch.Start();
+            return;
+        }
+        switching = false;
+        ShowResult(null);
+    }
+
+    void ShowResult(string? error)
+    {
+        var ok = succeeded;
         ResultBadge.Background = Ui.Res(ok ? "SuccessSoft" : "AccentSoft");
         ResultIcon.Content = Icons.Make(ok ? Icons.Check : Icons.Alert, Ui.Res(ok ? "Success" : "AccentFg"), 36, 2.2);
-        ResultTitle.Text = Strings.T(ok ? "setup_done" : "progress_failed");
-        ResultBody.Text = ok ? Strings.T("setup_done_body") : operation.Error ?? "";
+        ResultTitle.Text = Strings.T(switching ? "setup_switch" : ok ? "setup_done" : "progress_failed");
+        ResultBody.Text = switching ? Strings.T("switch_body") : ok ? Strings.T("setup_done_body") : error ?? "";
         SecondaryButton.Content = Strings.T(ok ? "btn_open_repair" : "btn_view_log");
-        PrimaryButton.Content = Strings.T(ok ? "btn_open_discord" : "btn_retry");
+        PrimaryButton.Content = Strings.T(switching ? "btn_open_discord" : ok ? "btn_finish" : "btn_retry");
         ShowPage(ResultPage);
     }
 
@@ -86,9 +112,8 @@ public partial class SetupWindow : Window
             Install_Click(sender, e);
             return;
         }
-        var phoenix = Phoenix.Find();
-        if (phoenix != null) Phoenix.Start(phoenix);
-        Close();
+        if (!switching) Close();
+        else if (Phoenix.Find() is { } phoenix) Phoenix.StartChosen(phoenix);
     }
 
     void Secondary_Click(object sender, RoutedEventArgs e)

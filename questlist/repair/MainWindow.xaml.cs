@@ -253,13 +253,17 @@ public partial class MainWindow : Window
     void RenderStatus(Snapshot s, bool reveal = false)
     {
         var ok = s.Problem == Problem.None;
-        StatusTitle.Text = Strings.T(ok ? "status_ok" : "status_problem");
+        var switching = s.Problem == Problem.NotSwitched;
+        StatusTitle.Text = Strings.T(ok ? "status_ok" : switching ? "status_switch" : "status_problem");
         StatusSub.Text = Strings.T(ok ? "status_ok_sub" : "status_problem_sub");
         EquicordText.Text = s.Build.Hash == null ? "" : Strings.T("ver_equicord", s.Build.ShortHash);
 
         ProblemCard.Visibility = ok ? Visibility.Collapsed : Visibility.Visible;
         FixButton.Visibility = ok || s.Problem == Problem.NoDiscord ? Visibility.Collapsed : Visibility.Visible;
-        FixButton.Content = WithIcon(Icons.Wrench, Strings.T(s.Problem == Problem.NotInstalled ? "btn_install_now" : "btn_repair_now"), Brushes.White);
+        FixButton.Content = switching
+            ? WithIcon(Icons.Monitor, Strings.T("btn_open_discord"), Brushes.White)
+            : WithIcon(Icons.Wrench, Strings.T(s.Problem == Problem.NotInstalled ? "btn_install_now" : "btn_repair_now"), Brushes.White);
+        ProblemLogButton.Visibility = switching ? Visibility.Collapsed : Visibility.Visible;
         if (!ok)
         {
             ProblemTitle.Text = Strings.T("problem_" + s.Problem);
@@ -286,7 +290,7 @@ public partial class MainWindow : Window
             foreach (Border tile in Tiles.Children) Ui.Reveal((Border)tile.Tag);
 
         QuestifySwitch.IsChecked = s.Questify == true;
-        QuestifySwitch.IsEnabled = s.Problem == Problem.None;
+        QuestifySwitch.IsEnabled = ok || switching;
         RepairRow.IsEnabled = s.Discord != null;
         ApplyLayout();
     }
@@ -468,7 +472,7 @@ public partial class MainWindow : Window
         }
         RenderSteps(operation);
         ProgressTitle.Text = Strings.T(ok ? "progress_done" : "progress_failed");
-        ProgressSub.Text = ok ? operation.ActivityTitle : operation.Error ?? "";
+        ProgressSub.Text = !ok ? operation.Error ?? "" : operation.NeedsSwitch ? Strings.T("switch_body") : operation.ActivityTitle;
         ProgressBack.Visibility = Visibility.Visible;
         busy = false;
         if (ok) after?.Invoke();
@@ -488,8 +492,11 @@ public partial class MainWindow : Window
 
     void Check_Click(object sender, RoutedEventArgs e) => _ = RefreshAsync(true);
 
-    void Fix_Click(object sender, RoutedEventArgs e) =>
-        _ = RunAsync(Operations.Repair(snapshot?.Problem == Problem.NotInstalled, null, true));
+    void Fix_Click(object sender, RoutedEventArgs e)
+    {
+        if (snapshot is { Problem: Problem.NotSwitched, Discord: { } phoenix }) Phoenix.StartChosen(phoenix);
+        else _ = RunAsync(Operations.Repair(snapshot?.Problem == Problem.NotInstalled, null, true));
+    }
 
     void Repair_Click(object sender, RoutedEventArgs e) =>
         _ = RunAsync(Operations.Repair(snapshot?.Problem == Problem.NotInstalled, null, true));

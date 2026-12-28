@@ -27,6 +27,7 @@ static class Strings
         ["status_ok_sub"] = "Checked just now. QuestList updates itself from GitHub.",
         ["status_problem"] = "Needs repair",
         ["status_problem_sub"] = "Checked just now.",
+        ["status_switch"] = "One step left",
         ["btn_check"] = "Check again",
         ["btn_repair_now"] = "Repair now",
         ["btn_install_now"] = "Install now",
@@ -42,6 +43,8 @@ static class Strings
         ["problem_OfficialBuild_sub"] = "That build has no QuestList. Repairing switches it to the QuestList build.",
         ["problem_PluginOff"] = "QuestList is turned off",
         ["problem_PluginOff_sub"] = "The plugin is disabled in the Equicord settings. Repairing turns it back on.",
+        ["problem_NotSwitched"] = "Discord still opens the older version",
+        ["problem_NotSwitched_sub"] = "QuestList is installed. In Discord, open User Settings > Phoenix > Switch to Phoenix.",
 
         ["section_status"] = "STATUS",
         ["section_plugins"] = "PLUGINS",
@@ -121,7 +124,7 @@ static class Strings
         ["dlg_restore_body"] = "The Equicord settings go back to {0}. Discord restarts.",
         ["dlg_restore_ok"] = "Restore",
 
-        ["step_close"] = "Close Discord",
+        ["step_close"] = "Close Discord Phoenix",
         ["step_backup"] = "Back up settings",
         ["step_download"] = "Download the build",
         ["step_inject"] = "Install Equicord in Discord",
@@ -140,8 +143,11 @@ static class Strings
         ["setup_installing_sub"] = "Takes less than a minute.",
         ["setup_done"] = "All set",
         ["setup_done_body"] = "QuestList is in your Discord Phoenix and updates itself. If something breaks after a Discord update, open QuestList Phoenix Repair.",
+        ["setup_switch"] = "Installed",
+        ["switch_body"] = "In Discord, open User Settings > Phoenix > Switch to Phoenix.",
         ["btn_open_repair"] = "Open Repair",
         ["btn_open_discord"] = "Open Discord",
+        ["btn_finish"] = "Done",
         ["btn_retry"] = "Try again",
 
         ["op_install"] = "Installing",
@@ -163,6 +169,7 @@ static class Strings
         ["activity_discord_updated"] = "Discord updated",
 
         ["err_discord_close"] = "Could not close Discord. Quit it from the Windows tray and try again.",
+        ["err_closed"] = "The changes were made, but Discord Phoenix opened and closed by itself. Try again or check the log.",
         ["err_release"] = "Could not reach GitHub ({0}, code {1}).",
         ["err_no_asset"] = "No {0} release has the files this needs.",
         ["err_hash"] = "The download does not match the release. Try again. Nothing was changed.",
@@ -186,6 +193,7 @@ static class Strings
         ["status_ok_sub"] = "Conferido agora. O QuestList se atualiza sozinho pelo GitHub.",
         ["status_problem"] = "Precisa de reparo",
         ["status_problem_sub"] = "Conferido agora.",
+        ["status_switch"] = "Falta um passo",
         ["btn_check"] = "Conferir de novo",
         ["btn_repair_now"] = "Reparar agora",
         ["btn_install_now"] = "Instalar agora",
@@ -201,6 +209,8 @@ static class Strings
         ["problem_OfficialBuild_sub"] = "Essa build não tem o QuestList. O reparo troca pela build do QuestList.",
         ["problem_PluginOff"] = "O QuestList está desligado",
         ["problem_PluginOff_sub"] = "O plugin está desativado nas configurações do Equicord. O reparo liga de novo.",
+        ["problem_NotSwitched"] = "O Discord ainda abre a versão antiga",
+        ["problem_NotSwitched_sub"] = "O QuestList está instalado. No Discord, abra User Settings > Phoenix > Switch to Phoenix.",
 
         ["section_status"] = "STATUS",
         ["section_plugins"] = "PLUGINS",
@@ -280,7 +290,7 @@ static class Strings
         ["dlg_restore_body"] = "As configurações do Equicord voltam pro estado de {0}. O Discord reinicia.",
         ["dlg_restore_ok"] = "Restaurar",
 
-        ["step_close"] = "Fechar o Discord",
+        ["step_close"] = "Fechar o Discord Phoenix",
         ["step_backup"] = "Backup das configurações",
         ["step_download"] = "Baixar a build",
         ["step_inject"] = "Instalar o Equicord no Discord",
@@ -299,8 +309,11 @@ static class Strings
         ["setup_installing_sub"] = "Leva menos de um minuto.",
         ["setup_done"] = "Tudo pronto",
         ["setup_done_body"] = "O QuestList já está no seu Discord Phoenix e se atualiza sozinho. Se algo quebrar depois de uma atualização do Discord, abra o QuestList Phoenix Repair.",
+        ["setup_switch"] = "Instalado",
+        ["switch_body"] = "No Discord, abra User Settings > Phoenix > Switch to Phoenix.",
         ["btn_open_repair"] = "Abrir o Repair",
         ["btn_open_discord"] = "Abrir o Discord",
+        ["btn_finish"] = "Concluir",
         ["btn_retry"] = "Tentar de novo",
 
         ["op_install"] = "Instalando",
@@ -322,6 +335,7 @@ static class Strings
         ["activity_discord_updated"] = "Discord atualizado",
 
         ["err_discord_close"] = "Não consegui fechar o Discord. Feche pela bandeja do Windows e tente de novo.",
+        ["err_closed"] = "As mudanças foram feitas, mas o Discord Phoenix abriu e fechou sozinho. Tente de novo ou veja o log.",
         ["err_release"] = "Não consegui consultar o GitHub ({0}, código {1}).",
         ["err_no_asset"] = "Nenhum release de {0} tem os arquivos necessários.",
         ["err_hash"] = "O arquivo baixado não bate com o release. Tente de novo. Nada foi alterado.",

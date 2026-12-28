@@ -11,7 +11,9 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
 namespace QuestListRepair.Core;
@@ -76,9 +78,30 @@ static class Phoenix
     static List<string> Folder(PhoenixInstall p) =>
         p.Standalone ? new() { p.AppDir } : Builds(p.Root).Select(b => b.Dir).ToList();
 
-    static List<Process> Running(PhoenixInstall p)
+    // The older Discord lives next to Phoenix in app-* folders, and the Discord.exe above both opens the one that was
+    // chosen: the older one, until "Switch to Phoenix" writes the other name down.
+    static List<string> OlderFolders(PhoenixInstall p) =>
+        p.Standalone ? new() : Directory.GetDirectories(p.Root, "app-*").Where(dir => File.Exists(Path.Combine(dir, Path.GetFileName(p.Exe)))).ToList();
+
+    static string Launcher(PhoenixInstall p) => Path.Combine(p.Root, Path.GetFileName(p.Exe));
+
+    public static bool OlderIsChosen(PhoenixInstall p)
     {
-        var folders = Folder(p).Select(dir => dir.TrimEnd('\\') + "\\").ToList();
+        if (OlderFolders(p).Count == 0 || !File.Exists(Launcher(p))) return false;
+        try { return !ChoosesPhoenix(File.ReadAllText(Path.Combine(p.Root, "launcher_settings.toml"))); }
+        catch (FileNotFoundException) { return true; }
+    }
+
+    static bool ChoosesPhoenix(string settings) =>
+        settings.Split('\n').TakeWhile(line => !line.TrimStart().StartsWith("[")).Any(line => Regex.IsMatch(line, "^\\s*distribution\\s*=\\s*\"phoenix\"\\s*(#.*)?$"));
+
+    public static bool OlderIsRunning(PhoenixInstall p) => RunningIn(OlderFolders(p)).Count > 0;
+
+    static List<Process> Running(PhoenixInstall p) => RunningIn(Folder(p));
+
+    static List<Process> RunningIn(List<string> dirs)
+    {
+        var folders = dirs.Select(dir => dir.TrimEnd('\\') + "\\").ToList();
         return Process.GetProcesses().Where(process =>
         {
             var path = PathOf(process.Id);
@@ -96,6 +119,7 @@ static class Phoenix
 
     public static void Close(PhoenixInstall p)
     {
+        if (Running(p).Count == 0) return;
         // Its helpers go with it, they keep files in the same folder open.
         foreach (var process in Clients(p).Concat(Running(p)))
         {
@@ -114,6 +138,38 @@ static class Phoenix
     {
         Process.Start(new ProcessStartInfo(p.Exe) { UseShellExecute = false, WorkingDirectory = p.AppDir });
         Log.Write($"Started {p.Exe}");
+    }
+
+    // Opens the client Discord itself would open, or brings it to the front.
+    public static void StartChosen(PhoenixInstall p)
+    {
+        var exe = OlderIsChosen(p) ? Launcher(p) : p.Exe;
+        Process.Start(new ProcessStartInfo(exe) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe) });
+        Log.Write($"Started {exe}");
+    }
+
+    // Phoenix can leave again before it shows a window, and an update can start it once more, so it counts as open once a
+    // window has been there for a while.
+    public static async Task<bool> StaysOpenAsync(PhoenixInstall p)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(60);
+        DateTime? gone = null, shown = null;
+        while (true)
+        {
+            await Task.Delay(500).ConfigureAwait(false);
+            var clients = Clients(p);
+            var now = DateTime.UtcNow;
+            gone = clients.Count == 0 ? gone ?? now : null;
+            shown = clients.Any(HasWindow) ? shown ?? now : null;
+            if (now - gone > TimeSpan.FromSeconds(3)) return false;
+            if (now - shown > TimeSpan.FromSeconds(5) || (clients.Count > 0 && now > deadline)) return true;
+        }
+    }
+
+    static bool HasWindow(Process process)
+    {
+        try { return process.MainWindowHandle != IntPtr.Zero; }
+        catch (InvalidOperationException) { return false; }
     }
 
     static string? PathOf(int id)

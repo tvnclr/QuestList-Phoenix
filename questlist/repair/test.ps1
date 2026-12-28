@@ -50,6 +50,10 @@ $compare = $order.GetType().GetMethod('Compare')
 Check '2.0.102170 is newer than 2.0.99999' ([Math]::Sign($compare.Invoke($order, @([uint32[]](2, 0, 102170), [uint32[]](2, 0, 99999))))) 1
 Check '2.0.1 is newer than 2.0' ([Math]::Sign($compare.Invoke($order, @([uint32[]](2, 0, 1), [uint32[]](2, 0))))) 1
 
+$choices = [ordered]@{ '' = $false; 'distribution = "app"' = $false; "# distribution = `"phoenix`"" = $false; "[other]`ndistribution = `"phoenix`"" = $false
+    'distribution = "phoenix"' = $true; "a = 1`r`ndistribution=`"phoenix`" # chosen`r`n[other]`r`nb = 2`r`n" = $true }
+foreach ($settings in $choices.Keys) { Check "the chosen client is read: $($settings -replace '\s+', ' ')" (Call Phoenix ChoosesPhoenix @($settings)) $choices[$settings] }
+
 $paths = $app.GetType('QuestListRepair.Core.Paths')
 $names = 'QuestListDir', 'BackupDir', 'LogDir', 'BuildDir' | ForEach-Object { $paths.GetField($_, $any).GetValue($null) }
 Check 'no folder is shared with QuestList for the older Discord' (@($names | Where-Object { $_ -match '\\QuestList(\\|$)' }).Count) 0
