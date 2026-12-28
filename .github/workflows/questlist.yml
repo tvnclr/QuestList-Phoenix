@@ -194,6 +194,17 @@ jobs:
                       fi
                   done
 
+            - name: Build the installer
+              env:
+                  VERSION: ${{ needs.Plan.outputs.version }}
+              run: |
+                  dotnet build questlist/repair -c Release -nologo -p:Version="$VERSION" -p:InformationalVersion="$VERSION"
+                  cp questlist/repair/bin/Release/net48/QuestListPhoenixRepair.exe target/release/QuestList-Phoenix-Setup.exe
+
+            - name: Test the installer
+              shell: powershell
+              run: ./questlist/repair/test.ps1 target/release/QuestList-Phoenix-Setup.exe
+
             - name: Upload the build
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
@@ -201,6 +212,7 @@ jobs:
                   path: |
                       target/release/equicord.dll
                       target/release/equicord-inject.exe
+                      target/release/QuestList-Phoenix-Setup.exe
                   if-no-files-found: error
 
     Publish:
@@ -228,6 +240,6 @@ jobs:
                   HEAD: ${{ needs.Plan.outputs.head }}
                   VERSION: ${{ needs.Plan.outputs.version }}
               run: |
-                  gh release create "v$VERSION" build/equicord.dll build/equicord-inject.exe \
+                  gh release create "v$VERSION" build/QuestList-Phoenix-Setup.exe build/equicord.dll build/equicord-inject.exe \
                       --target "$HEAD" --title "QuestList Phoenix $VERSION" --prerelease \
-                      --notes "Test build of QuestList for Discord Phoenix on Windows, made from $HEAD. Installed copies update themselves."
+                      --notes "Test build of QuestList for Discord Phoenix on Windows, made from $HEAD. Run QuestList-Phoenix-Setup.exe to install it. Installed copies update themselves."
