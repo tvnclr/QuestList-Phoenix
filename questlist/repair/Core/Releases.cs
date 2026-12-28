@@ -33,7 +33,7 @@ static class Releases
         return http;
     }
 
-    /// The release published last, or the one with the tag. This repository publishes pre-releases, which GitHub leaves
+    /// The release published last, or the one with the tag. The first ones here are pre-releases, which GitHub leaves
     /// out of releases/latest.
     public static async Task<Release> LatestAsync(string? wanted = null)
     {

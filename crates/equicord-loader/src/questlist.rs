@@ -94,7 +94,7 @@ fn shown() -> MutexGuard<'static, Option<Shown>> {
     CARD.lock().unwrap_or_else(|err| err.into_inner())
 }
 
-/// The release published last that has `asset`. This repository publishes pre-releases, which GitHub leaves out of
+/// The release published last that has `asset`. The first ones here are pre-releases, which GitHub leaves out of
 /// `releases/latest`.
 pub fn newest<'a>(releases: &'a Value, asset: &str) -> Option<&'a Value> {
     releases

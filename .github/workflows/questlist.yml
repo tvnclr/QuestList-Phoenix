@@ -233,7 +233,7 @@ jobs:
                   path: build
                   merge-multiple: true
 
-            - name: Publish the pre-release
+            - name: Publish the release
               env:
                   GH_TOKEN: ${{ github.token }}
                   GH_REPO: ${{ github.repository }}
@@ -241,5 +241,5 @@ jobs:
                   VERSION: ${{ needs.Plan.outputs.version }}
               run: |
                   gh release create "v$VERSION" build/QuestList-Phoenix-Setup.exe build/equicord.dll build/equicord-inject.exe \
-                      --target "$HEAD" --title "QuestList Phoenix $VERSION" --prerelease \
-                      --notes "Test build of QuestList for Discord Phoenix on Windows, made from $HEAD. Run QuestList-Phoenix-Setup.exe to install it. Installed copies update themselves."
+                      --target "$HEAD" --title "QuestList Phoenix $VERSION" --latest \
+                      --notes "QuestList for Discord Phoenix on Windows, made from $HEAD. Run QuestList-Phoenix-Setup.exe to install it. Installed copies update themselves."
