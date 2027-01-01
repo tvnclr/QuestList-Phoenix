@@ -6,6 +6,7 @@ mod plugin_api;
 mod plugins;
 #[cfg(windows)]
 mod proxy;
+mod questlist;
 mod sqlite;
 #[cfg(windows)]
 mod taskbar_icon;
@@ -353,6 +354,7 @@ fn on_attach() {
         status.push(patches::open_channel::install(host));
         status.push(patches::authorize_page::install(host));
         status.push(patches::account_panel_server_profile::install(host));
+        status.push(questlist::install(host));
         status.push(crate::plugin_api::streamer_mode::install(host));
         status.push(crate::plugin_api::relative_time::install(host));
         status.push(crate::plugin_api::composer::install(host));

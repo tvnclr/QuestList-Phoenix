@@ -534,6 +534,7 @@ pub fn overlay() -> Vec<[u64; 4]> {
     let now = Instant::now();
     let mut shown = HashSet::new();
     columns.extend(crate::plugin_api::notices::banner::overlay());
+    columns.extend(crate::questlist::overlay());
     for corner in [
         Corner::TopLeft,
         Corner::TopRight,

@@ -313,6 +313,7 @@ pub fn unregister(owner: &str, slot: &str, target: &str, id: &str) -> bool {
 /// Enables dynamic inline text, labels, badge counters, and `UiNode` updates without
 /// unregistering or losing click handlers.
 pub fn update(owner: &str, slot: &str, target: &str, id: &str, patch: Value) -> bool {
+    let quest_count = patch["questList"].as_str().map(str::to_owned);
     let redraw = slot == "server_list"
         || patch.get("menu").is_some()
         || slot == "chat_button" && (patch.get("chatBarButtonWrapper").is_some() || patch.get("messageIds").is_some());
@@ -345,6 +346,9 @@ pub fn update(owner: &str, slot: &str, target: &str, id: &str, patch: Value) -> 
         super::notifications::card::redraw();
     } else if redraw {
         crate::components::gpui::redraw_workspace();
+    }
+    if let Some(count) = quest_count {
+        crate::questlist::redraw_tile(count);
     }
     true
 }

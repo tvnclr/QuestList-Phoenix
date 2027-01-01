@@ -7,24 +7,18 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
-use super::REPO_URL;
 use crate::api::{rest, settings_model};
 use crate::components::gpui::interned;
 use crate::components::gpui::{Div, Gpui, SharedString};
 use crate::log;
 use crate::patches::relaunch;
-use crate::plugin_api::notifications;
+use crate::questlist::{self, BUILD_URL, REPO, REPO_URL};
 
-const REPO: &str = "Equicord/Equicord-2";
 const HASH: &str = env!("EQUICORD_GIT_HASH");
-const BUILD_URL: &str = concat!(
-    "https://github.com/Equicord/Equicord-2/commit/",
-    env!("EQUICORD_GIT_HASH")
-);
 const SOURCE: &str = env!("EQUICORD_SOURCE_DIR");
 #[cfg(windows)]
 const ASSET: &str = "equicord.dll";
@@ -101,7 +95,7 @@ fn set(state: State) {
     };
     *STATE.lock().unwrap_or_else(|err| err.into_inner()) = state;
     if notify && settings_model::get("autoUpdateNotification") {
-        notifications::show("Equicord has been updated!");
+        questlist::updated();
     }
 }
 
@@ -241,7 +235,10 @@ fn finish(state: State) {
         update();
     } else {
         AUTO.store(false, Ordering::Relaxed);
-        notifications::show("A new version of Equicord is available!");
+        questlist::available(|| {
+            AUTO.store(true, Ordering::Relaxed);
+            update();
+        });
     }
 }
 
@@ -296,14 +293,14 @@ pub(crate) fn check() {
     }
     let request = serde_json::json!({
         "method": "GET",
-        "path": format!("https://api.github.com/repos/{REPO}/releases/latest"),
+        "path": format!("https://api.github.com/repos/{REPO}/releases?per_page=20"),
         "headers": {
             "Accept": "application/vnd.github+json",
             "User-Agent": "Equicord/2.0",
         },
     });
     rest::public_get(request, |result| {
-        let release: Value = match result {
+        let releases: Value = match result {
             Ok(response) if response.status == 200 => match serde_json::from_str(&response.text) {
                 Ok(val) => val,
                 Err(_) => return finish(State::Failed("GitHub returned unreadable release data.".into())),
@@ -312,6 +309,9 @@ pub(crate) fn check() {
                 return finish(State::Failed("No release found on GitHub.".into()));
             }
             other => return finish(failure(other)),
+        };
+        let Some(release) = questlist::newest(&releases, ASSET) else {
+            return finish(State::Failed("No release found on GitHub.".into()));
         };
         let Some(tag) = release["tag_name"].as_str().filter(|s| !s.is_empty()) else {
             return finish(State::Failed("GitHub release is missing a tag name.".into()));
@@ -389,7 +389,7 @@ fn download_update(url: String, size: usize, redirects_left: u8) {
         "path": url,
         "headers": { "Accept": "application/octet-stream" },
     });
-    rest::external(&request, move |result| match result {
+    questlist::download(&request, size, move |result| match result {
         Ok(response) if (300..400).contains(&response.status) => {
             let loc = response
                 .headers
@@ -527,15 +527,17 @@ pub fn start() {
     if cfg!(feature = "dev") && !settings_model::get("autoUpdate") {
         return;
     }
-    AUTO.store(true, Ordering::Relaxed);
     if cfg!(feature = "dev") {
+        AUTO.store(true, Ordering::Relaxed);
         return check();
     }
-    // Phoenix's HTTP client is not ready this early.
-    std::thread::spawn(|| {
-        std::thread::sleep(Duration::from_secs(60));
-        check();
-    });
+    questlist::watch(
+        || {
+            AUTO.store(true, Ordering::Relaxed);
+            check();
+        },
+        || matches!(*STATE.lock().unwrap_or_else(|err| err.into_inner()), State::Failed(_)),
+    );
 }
 
 pub fn render(g: &Gpui) -> Div {
