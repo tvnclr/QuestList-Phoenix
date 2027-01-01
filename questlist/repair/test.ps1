@@ -24,15 +24,20 @@ foreach ($broken in '{"a":', '{"a":"b', 'nothing') {
     Check "broken settings are refused: $broken" $said 'refused'
 }
 
+$published = 'DllAsset', 'InjectorAsset' | ForEach-Object { $app.GetType('QuestListRepair.Core.Paths').GetField($_, $any).GetValue($null) }
 function Release($tag, $day, $draft, $digest) {
     @{ tag_name = $tag; published_at = "2026-12-${day}T00:00:00Z"; draft = $draft; prerelease = $true
-       assets = @('equicord.dll', 'equicord-inject.exe', 'QuestList-Phoenix-Setup.exe' | ForEach-Object { @{ name = $_; size = 5; digest = $digest; browser_download_url = "https://example.test/$_" } }) }
+       assets = @($published + 'QuestList-Phoenix-Setup.exe' | ForEach-Object { @{ name = $_; size = 5; digest = $digest; browser_download_url = "https://example.test/$_" } }) }
 }
 $json = ConvertTo-Json -Depth 6 @((Release 'old' 27 $false 'sha256:aa'), (Release 'newest' 29 $false 'sha256:bb'), (Release 'draft' 30 $true 'sha256:cc'), (Release 'without-hash' 31 $false $null))
 $public = [Reflection.BindingFlags]'Instance,Public,NonPublic'
 function Tag($wanted) { $found = Call Releases Pick @($json, $wanted); if ($null -eq $found) { 'none' } else { $found.GetType().GetProperty('Tag', $public).GetValue($found) } }
 Check 'the newest release with hashes is taken' (Tag $null) 'newest'
 Check 'a release can be asked for' (Tag 'old') 'old'
+$lone = Call Releases Pick @((ConvertTo-Json -Depth 6 (Release 'questlist-dev' 29 $false 'sha256:bb')), $null)
+Check 'a release without a list is read' $lone.GetType().GetProperty('Tag', $public).GetValue($lone) 'questlist-dev'
+$foreign = (ConvertTo-Json -Depth 6 @(, (Release 'other channel' 29 $false 'sha256:bb'))).Replace($published[0], 'other.dll')
+Check 'a release of the other channel is not taken' ($null -eq (Call Releases Pick @($foreign, $null))) 'True'
 Check 'a draft is not taken' (Tag 'draft') 'none'
 Check 'files without a hash are not taken' (Tag 'without-hash') 'none'
 

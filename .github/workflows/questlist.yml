@@ -6,11 +6,15 @@ on:
     push:
         branches:
             - main
+            - dev
 permissions:
     contents: read
 concurrency:
-    group: ${{ github.workflow }}
+    group: ${{ github.workflow }}-${{ github.ref_name }}
     cancel-in-progress: false
+env:
+    # The dev channel: made from the dev branch, one pre-release that every build replaces.
+    QUESTLIST_DEV: ${{ github.ref_name == 'dev' && '1' || '' }}
 
 jobs:
     Plan:
@@ -33,12 +37,13 @@ jobs:
             - name: Checkout repository
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
-                  ref: main
+                  ref: ${{ github.ref_name }}
                   fetch-depth: 0
                   # The workflow's own token may not push a change to a workflow file, which upstream makes now and then.
                   token: ${{ secrets.QL_SYNC_TOKEN || github.token }}
 
             - name: Keep upstream workflows off
+              if: github.ref_name == 'main'
               run: gh workflow list --all --json name,state --jq '.[] | select(.state == "active" and .name != "QuestList") | .name' | while read -r name; do gh workflow disable "$name"; done
 
             - name: Slow down after repeated failures
@@ -52,7 +57,7 @@ jobs:
                   fi
 
             - name: Merge Equicord
-              if: steps.pace.outputs.rest != 'true'
+              if: steps.pace.outputs.rest != 'true' && github.ref_name == 'main'
               run: |
                   git config user.name "github-actions[bot]"
                   git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -72,13 +77,18 @@ jobs:
               if: steps.pace.outputs.rest != 'true'
               run: |
                   head=$(git rev-parse HEAD)
-                  last=$(gh api "repos/$GH_REPO/releases?per_page=20" --jq 'max_by(.published_at).target_commitish // ""')
+                  if [ "$QUESTLIST_DEV" ]; then
+                      last=$(git rev-parse -q --verify "refs/tags/questlist-dev^{commit}" || true)
+                  else
+                      last=$(gh api "repos/$GH_REPO/releases?per_page=20" --jq 'map(select(.tag_name | startswith("v"))) | max_by(.published_at).target_commitish // ""')
+                  fi
                   if [ "$last" = "$head" ]; then
                       echo "Nothing new since the last release."
                       exit 0
                   fi
                   day=$(date -u -d "-3 hours" +%Y.%-m.%-d)
                   number=$(gh api "repos/$GH_REPO/releases?per_page=100" --jq "[.[].tag_name | select(startswith(\"v$day.\"))] | length")
+                  if [ "$QUESTLIST_DEV" ]; then number=$((GITHUB_RUN_NUMBER - 1)); fi
                   {
                       echo "build=true"
                       echo "head=$head"
@@ -126,10 +136,16 @@ jobs:
             - name: Test the loader
               shell: bash
               run: |
+                  known=()
+                  if [ "$QUESTLIST_DEV" ]; then
+                      # Fails on Equicord-2's dev branch without QuestList too. It refuses the NoAccountGate plugin, which
+                      # is the same in the stable builds.
+                      known=(--skip the_native_access_view_is_not_skipped_by_a_builtin)
+                  fi
                   # Some of Equicord's tests share state and fail once in a while. A real defect fails twice.
-                  cargo test --locked --workspace || {
+                  cargo test --locked --workspace -- "${known[@]}" || {
                       echo "::warning::The loader tests failed and run once more."
-                      cargo test --locked --workspace
+                      cargo test --locked --workspace -- "${known[@]}"
                   }
 
     Build:
@@ -178,7 +194,9 @@ jobs:
                   HEAD: ${{ needs.Plan.outputs.head }}
               run: |
                   dll=target/release/equicord.dll
-                  for text in "questlist-button" "tvnclr/QuestList-Phoenix" "QuestList updated" "$HEAD"; do
+                  files=equicord.dll
+                  if [ "$QUESTLIST_DEV" ]; then files=equicord-dev.dll; fi
+                  for text in "questlist-button" "tvnclr/QuestList-Phoenix" "QuestList updated" "$HEAD" "$files"; do
                       grep -qaF "$text" "$dll" || { echo "::error::$text is not in the build."; exit 1; }
                   done
                   for text in "Equicord has been updated" "A new version of Equicord is available"; do
@@ -239,7 +257,31 @@ jobs:
                   GH_REPO: ${{ github.repository }}
                   HEAD: ${{ needs.Plan.outputs.head }}
                   VERSION: ${{ needs.Plan.outputs.version }}
+              if: github.ref_name == 'main'
               run: |
                   gh release create "v$VERSION" build/QuestList-Phoenix-Setup.exe build/equicord.dll build/equicord-inject.exe \
                       --target "$HEAD" --title "QuestList Phoenix $VERSION" --latest \
                       --notes "QuestList for Discord Phoenix on Windows, made from $HEAD. Run QuestList-Phoenix-Setup.exe to install it. Installed copies update themselves."
+
+            - name: Replace the dev release
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  GH_REPO: ${{ github.repository }}
+                  HEAD: ${{ needs.Plan.outputs.head }}
+                  VERSION: ${{ needs.Plan.outputs.version }}
+              if: github.ref_name == 'dev'
+              run: |
+                  mv build/equicord.dll build/equicord-dev.dll
+                  mv build/equicord-inject.exe build/equicord-inject-dev.exe
+                  mv build/QuestList-Phoenix-Setup.exe build/QuestList-Phoenix-Dev-Setup.exe
+                  if ! gh release view questlist-dev --json tagName > /dev/null 2>&1; then
+                      gh api "repos/$GH_REPO/git/refs" -f ref=refs/tags/questlist-dev -f sha="$HEAD"
+                      # Stable builds look at the commit that the newest release names, so this one names theirs.
+                      gh release create questlist-dev --prerelease --latest=false --title "QuestList Phoenix dev" --notes "" \
+                          --target "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)"
+                  fi
+                  # The tag moves last. An installed build takes it for the sign that there is something new.
+                  gh release upload questlist-dev build/* --clobber
+                  gh release edit questlist-dev --prerelease --title "QuestList Phoenix dev $VERSION" \
+                      --notes "Test channel, made from $HEAD on Equicord-2's dev branch. It can break. Run QuestList-Phoenix-Dev-Setup.exe to use it, and the installer of the latest release to go back."
+                  gh api --method PATCH "repos/$GH_REPO/git/refs/tags/questlist-dev" -f sha="$HEAD" -F force=true

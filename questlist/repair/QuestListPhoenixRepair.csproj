@@ -18,6 +18,7 @@
     <Description>Keeps QuestList (an Equicord build) installed in Discord Phoenix.</Description>
     <DebugType>embedded</DebugType>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <DefineConstants Condition="'$(QUESTLIST_DEV)' == '1'">$(DefineConstants);DEV</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>

@@ -29,6 +29,19 @@ pub const BUILD_URL: &str = concat!(
     env!("EQUICORD_GIT_HASH")
 );
 
+/// Set for a build of the dev channel, which has one release that every build replaces. Its files have names of their
+/// own, so that a stable build never takes one for an update.
+const DEV: bool = match option_env!("QUESTLIST_DEV") {
+    Some(set) => !set.is_empty(),
+    None => false,
+};
+pub const DLL: &str = if DEV { "equicord-dev.dll" } else { "equicord.dll" };
+pub const RELEASES: &str = if DEV {
+    "https://api.github.com/repos/tvnclr/QuestList-Phoenix/releases/tags/questlist-dev"
+} else {
+    "https://api.github.com/repos/tvnclr/QuestList-Phoenix/releases?per_page=20"
+};
+
 const FIRST_CHECK: Duration = Duration::from_secs(60);
 const CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
 const DOWNLOAD_LIMIT: Duration = Duration::from_secs(10 * 60);
@@ -101,10 +114,11 @@ fn shown() -> MutexGuard<'static, Option<Shown>> {
 }
 
 /// The release published last that has `asset`. The first ones here are pre-releases, which GitHub leaves out of
-/// `releases/latest`.
+/// `releases/latest`. The dev channel asks for its one release, which comes without a list.
 pub fn newest<'a>(releases: &'a Value, asset: &str) -> Option<&'a Value> {
     releases
-        .as_array()?
+        .as_array()
+        .map_or(std::slice::from_ref(releases), Vec::as_slice)
         .iter()
         .filter(|release| release["draft"] != true)
         .filter(|release| {
@@ -493,8 +507,11 @@ mod tests {
             release("newest", "29", false, "equicord.dll"),
             release("draft", "30", true, "equicord.dll"),
             release("without", "31", false, "notes.txt"),
+            release("questlist-dev", "31", false, "equicord-dev.dll"),
         ]);
         assert_eq!(newest(&releases, "equicord.dll").unwrap()["tag_name"], "newest");
+        let dev = release("questlist-dev", "31", false, "equicord-dev.dll");
+        assert_eq!(newest(&dev, "equicord-dev.dll").unwrap()["tag_name"], "questlist-dev");
         assert!(newest(&json!([]), "equicord.dll").is_none());
         assert!(newest(&json!({ "message": "made up" }), "equicord.dll").is_none());
     }

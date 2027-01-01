@@ -40,7 +40,7 @@ static class Releases
         string json;
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{Paths.Repo}/releases?per_page=30");
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{Paths.Repo}/{Paths.Releases}");
             request.Headers.Accept.ParseAdd("application/vnd.github+json");
             using var response = await Http.SendAsync(request).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
@@ -56,6 +56,8 @@ static class Releases
 
     public static Release? Pick(string json, string? wanted)
     {
+        // One release comes without a list.
+        if (json.TrimStart().StartsWith("{", StringComparison.Ordinal)) json = $"[{json}]";
         var releases = new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Deserialize<ArrayList>(json);
         return releases.Cast<Dictionary<string, object>>()
             .Where(r => r["draft"] is false && (wanted == null || (string)r["tag_name"] == wanted))
@@ -70,9 +72,9 @@ static class Releases
     {
         const string Sha256 = "sha256:";
         return assets.Cast<Dictionary<string, object>>()
-            .Where(a => (string)a["name"] is Paths.Dll or Paths.Injector)
+            .Where(a => (string)a["name"] is Paths.DllAsset or Paths.InjectorAsset)
             .Where(a => a.TryGetValue("digest", out var digest) && digest is string text && text.StartsWith(Sha256, StringComparison.Ordinal))
-            .Select(a => new Asset((string)a["name"], (string)a["browser_download_url"], Convert.ToInt64(a["size"]), ((string)a["digest"]).Substring(Sha256.Length)))
+            .Select(a => new Asset((string)a["name"] == Paths.DllAsset ? Paths.Dll : Paths.Injector, (string)a["browser_download_url"], Convert.ToInt64(a["size"]), ((string)a["digest"]).Substring(Sha256.Length)))
             .ToList();
     }
 

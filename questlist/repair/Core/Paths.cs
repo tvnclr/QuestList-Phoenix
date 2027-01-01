@@ -35,4 +35,15 @@ static class Paths
     public const string Injector = "equicord-inject.exe";
     public const string Repo = "tvnclr/QuestList-Phoenix";
     public const string RepoUrl = "https://github.com/" + Repo;
+
+    // The dev channel has one release that every build replaces, and names of its own for the files in it.
+#if DEV
+    public const string Releases = "releases/tags/questlist-dev";
+    public const string DllAsset = "equicord-dev.dll";
+    public const string InjectorAsset = "equicord-inject-dev.exe";
+#else
+    public const string Releases = "releases?per_page=30";
+    public const string DllAsset = Dll;
+    public const string InjectorAsset = Injector;
+#endif
 }

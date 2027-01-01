@@ -21,7 +21,7 @@ use crate::questlist::{self, BUILD_URL, REPO, REPO_URL};
 const HASH: &str = env!("EQUICORD_GIT_HASH");
 const SOURCE: &str = env!("EQUICORD_SOURCE_DIR");
 #[cfg(windows)]
-const ASSET: &str = "equicord.dll";
+const ASSET: &str = questlist::DLL;
 #[cfg(target_os = "macos")]
 const ASSET: &str = "libequicord.dylib";
 #[cfg(target_os = "linux")]
@@ -293,7 +293,7 @@ pub(crate) fn check() {
     }
     let request = serde_json::json!({
         "method": "GET",
-        "path": format!("https://api.github.com/repos/{REPO}/releases?per_page=20"),
+        "path": questlist::RELEASES,
         "headers": {
             "Accept": "application/vnd.github+json",
             "User-Agent": "Equicord/2.0",
